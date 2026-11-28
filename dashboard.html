@@ -1,0 +1,580 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Chrome MCP Daemon</title>
+  <style>
+    :root {
+      --bg: #07090f;
+      --border: rgba(255, 255, 255, 0.09);
+      --border-top: rgba(255, 255, 255, 0.18);
+      --text: #f1f5f9;
+      --muted: rgba(226, 232, 240, 0.56);
+      --green: #34d399;
+      --amber: #fbbf24;
+      --red: #fb7185;
+      --blue: #7dd3fc;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      position: relative;
+      overflow-x: hidden;
+    }
+
+    body::before, body::after {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+    }
+    body::before {
+      background:
+        radial-gradient(620px 420px at 14% 8%, rgba(99, 102, 241, 0.16), transparent 65%),
+        radial-gradient(520px 380px at 86% 12%, rgba(56, 189, 248, 0.13), transparent 65%),
+        radial-gradient(560px 420px at 52% 96%, rgba(52, 211, 153, 0.09), transparent 70%);
+    }
+    body::after {
+      background: linear-gradient(180deg, rgba(255,255,255,0.02) 0%, transparent 28%);
+    }
+
+    .wrap {
+      position: relative;
+      z-index: 1;
+      max-width: 1040px;
+      margin: 0 auto;
+      padding: 34px 22px 56px;
+    }
+
+    .glass {
+      background: linear-gradient(180deg, rgba(255,255,255,0.065) 0%, rgba(255,255,255,0.025) 100%);
+      backdrop-filter: blur(22px) saturate(150%);
+      -webkit-backdrop-filter: blur(22px) saturate(150%);
+      border: 1px solid var(--border);
+      border-top-color: var(--border-top);
+      box-shadow: 0 1px 0 rgba(255,255,255,0.07) inset, 0 18px 40px -24px rgba(0,0,0,0.75);
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 24px;
+      flex-wrap: wrap;
+    }
+
+    .brand { display: flex; align-items: center; gap: 14px; }
+
+    .orb {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      display: grid;
+      place-items: center;
+      background: linear-gradient(145deg, rgba(255,255,255,0.14), rgba(255,255,255,0.03));
+      border: 1px solid rgba(255,255,255,0.16);
+      box-shadow: 0 8px 24px -10px rgba(56, 189, 248, 0.45), 0 1px 0 rgba(255,255,255,0.22) inset;
+    }
+
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 14px rgba(52, 211, 153, 0.85);
+      transition: background 0.25s, box-shadow 0.25s;
+    }
+    .dot.paused { background: var(--amber); box-shadow: 0 0 14px rgba(251, 191, 36, 0.85); }
+    .dot.down { background: var(--red); box-shadow: 0 0 14px rgba(251, 113, 133, 0.85); }
+
+    h1 { font-size: 19px; font-weight: 600; margin: 0; letter-spacing: -0.02em; }
+    .sub { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+
+    .endpoint-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 2px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.08);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--muted);
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+    .endpoint-chip:hover { background: rgba(255,255,255,0.1); color: var(--text); }
+
+    .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+    button {
+      font-family: var(--sans);
+      font-size: 13px;
+      font-weight: 500;
+      padding: 8px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      border-top-color: rgba(255,255,255,0.18);
+      background: linear-gradient(180deg, rgba(255,255,255,0.08) 0%, rgba(255,255,255,0.03) 100%);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      color: var(--text);
+      cursor: pointer;
+      transition: transform 0.12s ease, background 0.15s, border-color 0.15s;
+    }
+    button:hover { background: linear-gradient(180deg, rgba(255,255,255,0.13) 0%, rgba(255,255,255,0.05) 100%); border-color: rgba(255,255,255,0.22); }
+    button:active { transform: scale(0.97); }
+    button.danger {
+      border-color: rgba(251, 113, 133, 0.32);
+      border-top-color: rgba(251, 113, 133, 0.5);
+      background: linear-gradient(180deg, rgba(251, 113, 133, 0.16) 0%, rgba(251, 113, 133, 0.06) 100%);
+      color: #fda4af;
+    }
+    button.primary {
+      border-color: rgba(52, 211, 153, 0.34);
+      border-top-color: rgba(52, 211, 153, 0.55);
+      background: linear-gradient(180deg, rgba(52, 211, 153, 0.18) 0%, rgba(52, 211, 153, 0.06) 100%);
+      color: #6ee7b7;
+    }
+    button.warn {
+      border-color: rgba(251, 191, 36, 0.36);
+      border-top-color: rgba(251, 191, 36, 0.55);
+      background: linear-gradient(180deg, rgba(251, 191, 36, 0.18) 0%, rgba(251, 191, 36, 0.06) 100%);
+      color: #fde68a;
+    }
+    button.sm { padding: 4px 10px; font-size: 12px; border-radius: 7px; }
+
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .kpi { border-radius: 14px; padding: 15px 18px; }
+    .kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted); }
+    .kpi-val {
+      font-family: var(--mono);
+      font-size: 21px;
+      font-weight: 600;
+      margin-top: 5px;
+      letter-spacing: -0.02em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .grid { display: grid; grid-template-columns: 1fr; gap: 16px; }
+    .two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+
+    section { border-radius: 16px; overflow: hidden; }
+    .sec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 13px 18px;
+      border-bottom: 1px solid rgba(255,255,255,0.07);
+      background: rgba(255,255,255,0.02);
+    }
+    .sec-head h2 { font-size: 13px; font-weight: 600; margin: 0; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 10px 18px; border-bottom: 1px solid rgba(255,255,255,0.045); }
+    th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 500; }
+    tbody tr:hover { background: rgba(255,255,255,0.03); }
+    tr:last-child td { border-bottom: none; }
+
+    .mono { font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 500;
+      font-family: var(--mono);
+      border: 1px solid transparent;
+    }
+    .pill.ok { background: rgba(52,211,153,0.12); color: #6ee7b7; border-color: rgba(52,211,153,0.22); }
+    .pill.err { background: rgba(251,113,133,0.12); color: #fda4af; border-color: rgba(251,113,133,0.22); }
+    .pill.tab { background: rgba(125,211,252,0.11); color: #bae6fd; border-color: rgba(125,211,252,0.2); }
+    .pill.warn { background: rgba(251,191,36,0.12); color: #fde68a; border-color: rgba(251,191,36,0.24); }
+
+    .empty { padding: 20px 18px; color: var(--muted); font-size: 13px; }
+    .pad { padding: 14px 18px; }
+
+    .domain-row { display: flex; gap: 8px; margin-bottom: 10px; }
+    input[type="text"] {
+      flex: 1;
+      background: rgba(0, 0, 0, 0.28);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 7px 11px;
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 12.5px;
+      outline: none;
+    }
+    input[type="text"]:focus { border-color: rgba(125, 211, 252, 0.45); }
+
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(251, 113, 133, 0.11);
+      border: 1px solid rgba(251, 113, 133, 0.24);
+      color: #fda4af;
+      font-family: var(--mono);
+      font-size: 11.5px;
+    }
+    .chip button {
+      all: unset;
+      cursor: pointer;
+      opacity: 0.7;
+      font-weight: 700;
+      padding: 0 2px;
+    }
+    .chip button:hover { opacity: 1; }
+
+    .snippet-tabs { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+    .snippet-tabs button.active {
+      border-color: rgba(125, 211, 252, 0.4);
+      background: rgba(125, 211, 252, 0.14);
+      color: #e0f2fe;
+    }
+    pre {
+      margin: 0;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: rgba(0, 0, 0, 0.34);
+      border: 1px solid rgba(255,255,255,0.06);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      overflow-x: auto;
+      color: #cbd5e1;
+    }
+
+    .tabs-list { padding: 8px 18px 12px; margin: 0; list-style: none; }
+    .tabs-list li {
+      padding: 7px 0;
+      border-bottom: 1px solid rgba(255,255,255,0.045);
+      font-family: var(--mono);
+      font-size: 12px;
+      color: rgba(241, 245, 249, 0.88);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .tabs-list li:last-child { border-bottom: none; }
+
+    footer {
+      margin-top: 28px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    footer a { color: var(--blue); text-decoration: none; }
+    footer a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <div class="orb"><span id="dot" class="dot"></span></div>
+        <div>
+          <h1>Chrome MCP Daemon</h1>
+          <div class="endpoint-chip" onclick="copyText(mcpUrl(), 'copyLabel')" title="Click to copy MCP endpoint">
+            <span id="endpointText">http://127.0.0.1:9333/mcp</span>
+            <span id="copyLabel" style="opacity:0.65">copy</span>
+          </div>
+        </div>
+      </div>
+      <div class="actions">
+        <button id="refreshTabsBtn" onclick="loadPages()">Refresh Tabs</button>
+        <button id="roBtn" onclick="toggleReadOnly()">Read-Only: Off</button>
+        <button id="toggleBtn" class="danger" onclick="togglePause()">Pause Access</button>
+      </div>
+    </header>
+
+    <div class="kpis">
+      <div class="kpi glass"><div class="kpi-label">Status</div><div class="kpi-val" id="kStatus">—</div></div>
+      <div class="kpi glass"><div class="kpi-label">Active Agents</div><div class="kpi-val" id="kSessions">0</div></div>
+      <div class="kpi glass"><div class="kpi-label">Queue Depth</div><div class="kpi-val" id="kQueue">0</div></div>
+      <div class="kpi glass"><div class="kpi-label">Total Calls</div><div class="kpi-val" id="kCalls">0</div></div>
+      <div class="kpi glass"><div class="kpi-label">Uptime</div><div class="kpi-val" id="kUptime">0s</div></div>
+    </div>
+
+    <div class="grid">
+      <section class="glass">
+        <div class="sec-head">
+          <h2>Connected Agent Sessions</h2>
+          <span class="sub" id="childInfo">pid —</span>
+        </div>
+        <div id="sessionsBody"></div>
+      </section>
+
+      <div class="two-col">
+        <section class="glass">
+          <div class="sec-head">
+            <h2>Protected Domains</h2>
+            <span class="sub">blocked for all agents</span>
+          </div>
+          <div class="pad">
+            <div class="domain-row">
+              <input id="domainInput" type="text" placeholder="e.g. mail.google.com" onkeydown="if(event.key==='Enter')addDomain()" />
+              <button class="sm" onclick="addDomain()">Add</button>
+            </div>
+            <div id="domainChips" class="chips"></div>
+          </div>
+        </section>
+
+        <section class="glass">
+          <div class="sec-head">
+            <h2>Quick Connect Config</h2>
+            <button class="sm" onclick="copyText(document.getElementById('cfgPre').textContent, 'cfgCopy')" id="cfgCopy">Copy</button>
+          </div>
+          <div class="pad">
+            <div class="snippet-tabs">
+              <button class="sm active" data-tab="claude" onclick="selectSnippet('claude')">Claude Code</button>
+              <button class="sm" data-tab="agy" onclick="selectSnippet('agy')">Antigravity</button>
+              <button class="sm" data-tab="opencode" onclick="selectSnippet('opencode')">OpenCode</button>
+              <button class="sm" data-tab="codex" onclick="selectSnippet('codex')">Codex</button>
+              <button class="sm" data-tab="cursor" onclick="selectSnippet('cursor')">Cursor</button>
+              <button class="sm" data-tab="windsurf" onclick="selectSnippet('windsurf')">Windsurf</button>
+              <button class="sm" data-tab="stdio" onclick="selectSnippet('stdio')">Pi / OMP (stdio)</button>
+            </div>
+            <pre id="cfgPre"></pre>
+          </div>
+        </section>
+      </div>
+
+      <section class="glass">
+        <div class="sec-head">
+          <h2>Open Chrome Tabs</h2>
+          <span class="sub" id="tabsMeta">on demand</span>
+        </div>
+        <div id="tabsBody"><div class="empty">Click "Refresh Tabs" to inspect open Chrome tabs.</div></div>
+      </section>
+
+      <section class="glass">
+        <div class="sec-head">
+          <h2>Recent Tool Calls</h2>
+          <span class="sub" id="streamBadge">live SSE</span>
+        </div>
+        <div id="callsBody"></div>
+      </section>
+
+      <section class="glass">
+        <div class="sec-head">
+          <h2>Debug Logs</h2>
+          <span class="sub" id="logsMeta">0 entries</span>
+        </div>
+        <div id="logsBody"></div>
+      </section>
+    </div>
+
+    <footer>
+      <span>Built by <a href="https://github.com/saman-taghavi" target="_blank" rel="noreferrer">@saman-taghavi</a> · <a href="https://github.com/saman-taghavi/chrome-mcp-daemon" target="_blank" rel="noreferrer">chrome-mcp-daemon</a></span>
+      <span class="sub" id="verInfo">v1.0.0 · loopback only</span>
+    </footer>
+  </div>
+
+  <script>
+    let state = { paused: false, readOnly: false, port: 9333, blockedDomains: [] };
+    let activeSnippet = 'claude';
+
+    const mcpUrl = () => `http://127.0.0.1:${state.port || 9333}/mcp`;
+
+    function fmtUptime(sec) {
+      if (sec < 60) return sec + 's';
+      const m = Math.floor(sec / 60), s = sec % 60;
+      if (m < 60) return `${m}m ${s}s`;
+      return `${Math.floor(m / 60)}h ${m % 60}m`;
+    }
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    async function copyText(text, labelId) {
+      try {
+        await navigator.clipboard.writeText(text);
+        const el = document.getElementById(labelId);
+        const prev = el.textContent;
+        el.textContent = 'Copied';
+        setTimeout(() => (el.textContent = prev), 1400);
+      } catch {}
+    }
+
+    function selectSnippet(kind) {
+      activeSnippet = kind;
+      document.querySelectorAll('.snippet-tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === kind));
+      const base = mcpUrl();
+      const map = {
+        claude: JSON.stringify({ mcpServers: { 'chrome-devtools': { type: 'http', url: `${base}?client=claude-code` } } }, null, 2),
+        agy: JSON.stringify({ mcpServers: { 'chrome-devtools': { url: `${base}?client=antigravity` } } }, null, 2),
+        opencode: JSON.stringify({ mcp: { 'chrome-devtools': { type: 'remote', url: `${base}?client=opencode` } } }, null, 2),
+        codex: `[mcp_servers.chrome-devtools]\nurl = "${base}?client=codex"`,
+        cursor: JSON.stringify({ mcpServers: { 'chrome-devtools': { url: `${base}?client=cursor` } } }, null, 2),
+        windsurf: JSON.stringify({ mcpServers: { 'chrome-devtools': { serverUrl: `${base}?client=windsurf` } } }, null, 2),
+        stdio: JSON.stringify({ mcpServers: { 'chrome-devtools': { command: 'npx', args: ['-y', 'chrome-mcp-daemon', '--stdio', `--port=${state.port || 9333}`, '--client=pi'] } } }, null, 2),
+      };
+      document.getElementById('cfgPre').textContent = map[kind];
+    }
+
+    function render(d) {
+      state = d;
+      document.getElementById('endpointText').textContent = mcpUrl();
+      document.getElementById('verInfo').textContent = `v${d.version || '1.0.0'} · loopback only`;
+
+      const dot = document.getElementById('dot');
+      dot.className = 'dot' + (d.paused ? ' paused' : (!d.initialized ? ' down' : ''));
+      document.getElementById('kStatus').textContent = d.paused ? 'PAUSED' : (d.readOnly ? 'READ-ONLY' : (d.initialized ? 'LIVE' : 'INIT'));
+      document.getElementById('kSessions').textContent = d.activeSessions;
+      document.getElementById('kQueue').textContent = d.queueDepth;
+      document.getElementById('kCalls').textContent = d.totalCalls;
+      document.getElementById('kUptime').textContent = fmtUptime(d.uptimeSec);
+      document.getElementById('childInfo').textContent = d.childPid ? `chrome-devtools-mcp · pid ${d.childPid}` : 'child stopped';
+
+      const tBtn = document.getElementById('toggleBtn');
+      tBtn.textContent = d.paused ? 'Resume Access' : 'Pause Access';
+      tBtn.className = d.paused ? 'primary' : 'danger';
+
+      const roBtn = document.getElementById('roBtn');
+      roBtn.textContent = d.readOnly ? 'Read-Only: On' : 'Read-Only: Off';
+      roBtn.className = d.readOnly ? 'warn' : '';
+
+      const sb = document.getElementById('sessionsBody');
+      if (!d.sessions.length) {
+        sb.innerHTML = '<div class="empty">No active agent sessions right now.</div>';
+      } else {
+        sb.innerHTML = `<table>
+          <thead><tr><th>Agent</th><th>Session</th><th>Active Tab</th><th>Status</th><th>Last Seen</th><th></th></tr></thead>
+          <tbody>${d.sessions.map(s => `
+            <tr>
+              <td><strong>${esc(s.client)}</strong></td>
+              <td class="mono">${esc(s.id)}</td>
+              <td>${s.selectedPageId != null ? `<span class="pill tab">tab #${s.selectedPageId}</span>` : '<span class="sub">none</span>'}</td>
+              <td><span class="pill ${s.paused ? 'warn' : 'ok'}">${s.paused ? 'muted' : 'active'}</span></td>
+              <td class="mono">${s.idleSec}s ago</td>
+              <td style="text-align:right;white-space:nowrap">
+                <button class="sm ${s.paused ? 'primary' : 'warn'}" onclick="sessionAction('${esc(s.fullId)}','${s.paused ? 'resume' : 'pause'}')">${s.paused ? 'Unmute' : 'Mute'}</button>
+                <button class="sm danger" onclick="sessionAction('${esc(s.fullId)}','drop')">Drop</button>
+              </td>
+            </tr>`).join('')}
+          </tbody></table>`;
+      }
+
+      const dc = document.getElementById('domainChips');
+      const doms = d.blockedDomains || [];
+      dc.innerHTML = doms.length
+        ? doms.map(dom => `<span class="chip">${esc(dom)}<button onclick="removeDomain('${esc(dom)}')" title="Remove">&times;</button></span>`).join('')
+        : '<span class="sub">No domains blocked. Add banking or email domains to protect them.</span>';
+
+      const cb = document.getElementById('callsBody');
+      if (!d.recentCalls.length) {
+        cb.innerHTML = '<div class="empty">No tool calls recorded yet.</div>';
+      } else {
+        cb.innerHTML = `<table>
+          <thead><tr><th>Time</th><th>Agent</th><th>Tool</th><th>Target</th><th>Duration</th><th>Result</th></tr></thead>
+          <tbody>${d.recentCalls.map(c => `
+            <tr>
+              <td class="mono">${esc(c.time)}</td>
+              <td>${esc(c.client)}</td>
+              <td class="mono">${esc(c.tool)}</td>
+              <td class="mono">${c.pageId != null ? `<span class="pill tab">#${c.pageId}</span> ` : ''}<span class="sub">${esc(c.args || '')}</span></td>
+              <td class="mono">${c.ms}ms</td>
+              <td><span class="pill ${c.ok ? 'ok' : 'err'}">${c.ok ? 'ok' : 'err'}</span></td>
+            </tr>`).join('')}
+          </tbody></table>`;
+      }
+
+      const logs = d.logs || [];
+      document.getElementById('logsMeta').textContent = `${logs.length} entries`;
+      const lb = document.getElementById('logsBody');
+      if (!logs.length) {
+        lb.innerHTML = '<div class="empty">No debug logs yet. Start with --debug for verbose logging.</div>';
+      } else {
+        lb.innerHTML = `<ul class="tabs-list">${logs.map(l => `<li>[${esc(l.time)}] <strong>${esc(l.level.toUpperCase())}</strong> ${esc(l.msg)}</li>`).join('')}</ul>`;
+      }
+    }
+
+    async function api(path, opts = {}) {
+      return fetch(path, {
+        ...opts,
+        headers: { 'X-Dashboard-Action': '1', 'Content-Type': 'application/json', ...(opts.headers || {}) },
+      });
+    }
+
+    async function togglePause() { await api(state.paused ? '/api/resume' : '/api/pause', { method: 'POST' }); }
+    async function toggleReadOnly() { await api('/api/read-only', { method: 'POST', body: JSON.stringify({ enabled: !state.readOnly }) }); }
+    async function sessionAction(id, action) { await api(`/api/sessions/${encodeURIComponent(id)}/${action}`, { method: 'POST' }); }
+
+    async function addDomain() {
+      const inp = document.getElementById('domainInput');
+      const val = inp.value.trim();
+      if (!val) return;
+      const next = [...new Set([...(state.blockedDomains || []), val])];
+      await api('/api/blocked-domains', { method: 'POST', body: JSON.stringify({ domains: next }) });
+      inp.value = '';
+    }
+
+    async function removeDomain(dom) {
+      const next = (state.blockedDomains || []).filter(x => x !== dom);
+      await api('/api/blocked-domains', { method: 'POST', body: JSON.stringify({ domains: next }) });
+    }
+
+    async function loadPages() {
+      const tb = document.getElementById('tabsBody');
+      const meta = document.getElementById('tabsMeta');
+      meta.textContent = 'loading...';
+      try {
+        const r = await api('/api/pages');
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || 'failed');
+        const lines = (d.text || '').split('\n').filter(l => /^\d+:/.test(l.trim()));
+        meta.textContent = `${lines.length} tabs`;
+        tb.innerHTML = lines.length
+          ? `<ul class="tabs-list">${lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul>`
+          : '<div class="empty">No tabs reported.</div>';
+      } catch (e) {
+        meta.textContent = 'error';
+        tb.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+      }
+    }
+
+    selectSnippet('claude');
+
+    // Live SSE stream with automatic fallback
+    const es = new EventSource('/api/events');
+    es.addEventListener('state', (e) => {
+      document.getElementById('streamBadge').textContent = 'live SSE';
+      render(JSON.parse(e.data));
+    });
+    es.onerror = () => {
+      document.getElementById('streamBadge').textContent = 'reconnecting...';
+    };
+  </script>
+</body>
+</html>

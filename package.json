@@ -1,0 +1,49 @@
+{
+  "name": "chrome-mcp-daemon",
+  "version": "1.0.0",
+  "description": "Persistent multi-agent Streamable HTTP MCP bridge for chrome-devtools-mcp (--autoConnect) with a live control dashboard.",
+  "type": "module",
+  "bin": {
+    "chrome-mcp-daemon": "./server.mjs"
+  },
+  "files": [
+    "server.mjs",
+    "dashboard.html",
+    "server.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "debug": "node server.mjs --debug",
+    "test": "node --test test/server.test.mjs"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "chrome-devtools",
+    "chrome-devtools-mcp",
+    "claude-code",
+    "antigravity",
+    "cursor",
+    "browser-automation",
+    "multi-agent"
+  ],
+  "author": {
+    "name": "Saman Taghavi Sani",
+    "email": "taghavisni@gmail.com",
+    "url": "https://github.com/saman-taghavi"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/saman-taghavi/chrome-mcp-daemon.git"
+  },
+  "homepage": "https://github.com/saman-taghavi/chrome-mcp-daemon#readme",
+  "bugs": {
+    "url": "https://github.com/saman-taghavi/chrome-mcp-daemon/issues"
+  }
+}

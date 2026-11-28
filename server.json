@@ -1,0 +1,21 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.saman-taghavi/chrome-mcp-daemon",
+  "description": "Persistent multi-agent Streamable HTTP MCP bridge for chrome-devtools-mcp (--autoConnect) with a live control dashboard, read-only mode, per-agent mute, and protected domain rules.",
+  "repository": {
+    "url": "https://github.com/saman-taghavi/chrome-mcp-daemon",
+    "source": "github"
+  },
+  "version": "1.0.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "chrome-mcp-daemon",
+      "version": "1.0.0",
+      "transport": {
+        "type": "streamable-http",
+        "url": "http://127.0.0.1:9333/mcp"
+      }
+    }
+  ]
+}

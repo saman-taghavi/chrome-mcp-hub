@@ -476,12 +476,12 @@ if (CLI.cmd === 'status') {
 
     proc.on('exit', (code, signal) => {
       log('warn', 'child exited', { code, signal });
-      for (const [, entry] of pending) {
-        clearTimeout(entry.timer);
-        entry.reject(new Error(`chrome-devtools-mcp exited (code=${code})`));
-      }
-      pending.clear();
       if (child === proc) {
+        for (const [, entry] of pending) {
+          clearTimeout(entry.timer);
+          entry.reject(new Error(`chrome-devtools-mcp exited (code=${code})`));
+        }
+        pending.clear();
         child = null;
         initResult = null;
         initPromise = null;

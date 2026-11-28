@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 /**
- * chrome-mcp-daemon — Persistent multi-agent Streamable HTTP MCP bridge for chrome-devtools-mcp.
+ * chrome-mcp-daemon — Persistent multi-agent Streamable HTTP & stdio MCP bridge
+ * for chrome-devtools-mcp (--autoConnect) with a live glass control dashboard.
+ *
  * Author: Saman Taghavi Sani (https://github.com/saman-taghavi/chrome-mcp-daemon)
  * License: MIT
  */
 import fs from 'node:fs';
 import http from 'node:http';
 import crypto from 'node:crypto';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { spawn } from 'node:child_process';
@@ -15,20 +18,25 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DASHBOARD_PATH = path.join(__dirname, 'dashboard.html');
 const PKG_PATH = path.join(__dirname, 'package.json');
-const VERSION = fs.existsSync(PKG_PATH) ? JSON.parse(fs.readFileSync(PKG_PATH, 'utf-8')).version : '1.0.0';
+const VERSION = fs.existsSync(PKG_PATH) ? JSON.parse(fs.readFileSync(PKG_PATH, 'utf-8')).version : '1.1.0';
+const CONFIG_DIR = process.env.CHROME_MCP_CONFIG_DIR || path.join(os.homedir(), '.config', 'chrome-mcp-daemon');
+const CONFIG_PATH = path.join(CONFIG_DIR, 'config.json');
 
 function parseCli(argv) {
   const opts = {
+    cmd: 'serve',
     port: Number(process.env.CHROME_MCP_PORT || 9333),
     channel: process.env.CHROME_MCP_CHANNEL || 'stable',
     readOnly: process.env.CHROME_MCP_READ_ONLY === '1',
     debug: process.env.CHROME_MCP_DEBUG === '1',
     logFile: process.env.CHROME_MCP_LOG_FILE || '',
     stdio: false,
+    dryRun: false,
     client: '',
     help: false,
     version: false,
   };
+  const positional = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '-h' || a === '--help') opts.help = true;
@@ -36,6 +44,7 @@ function parseCli(argv) {
     else if (a === '--read-only') opts.readOnly = true;
     else if (a === '--debug') opts.debug = true;
     else if (a === '--stdio') opts.stdio = true;
+    else if (a === '--dry-run') opts.dryRun = true;
     else if (a === '--client' && argv[i + 1]) opts.client = argv[++i];
     else if (a.startsWith('--client=')) opts.client = a.split('=')[1];
     else if (a === '--log-file' && argv[i + 1]) opts.logFile = argv[++i];
@@ -44,27 +53,32 @@ function parseCli(argv) {
     else if (a.startsWith('--port=')) opts.port = Number(a.split('=')[1]);
     else if (a === '--channel' && argv[i + 1]) opts.channel = argv[++i];
     else if (a.startsWith('--channel=')) opts.channel = a.split('=')[1];
+    else if (!a.startsWith('-')) positional.push(a);
   }
+  if (positional[0] === 'install' || positional[0] === 'status') opts.cmd = positional[0];
   return opts;
 }
 
 const CLI = parseCli(process.argv.slice(2));
+
 if (CLI.help) {
   process.stdout.write(`chrome-mcp-daemon v${VERSION}
 Persistent multi-agent MCP bridge for Chrome remote debugging (--autoConnect).
 
 Usage:
-  chrome-mcp-daemon [options]
+  chrome-mcp-daemon [options]            Start the persistent daemon + dashboard
+  chrome-mcp-daemon status               Print live daemon health & active agents
+  chrome-mcp-daemon install [--dry-run]  Auto-wire detected AI coding harnesses
+  chrome-mcp-daemon --stdio              Stdio bridge for Pi, OMP, Zed, Cline, etc.
 
 Options:
-  -p, --port <port>       Loopback port to listen on (default: 9333)
+  -p, --port <port>       Loopback port (default: 9333)
       --channel <name>    Chrome channel: stable|canary|dev|beta (default: stable)
-      --read-only         Start in read-only mode (block mutating browser actions)
-      --debug             Enable verbose debug logging
+      --read-only         Start with mutating browser actions blocked
+      --debug             Enable verbose structured debug logging
       --log-file <path>   Append structured NDJSON logs to file
-      --stdio             Run as a lightweight stdio proxy to the running daemon
-                          (for stdio-only harnesses like Pi, OMP, Zed, Cline)
       --client <name>     Client label to send in --stdio mode
+      --dry-run           Preview changes for 'install' without writing files
   -v, --version           Print version
   -h, --help              Show this help
 
@@ -74,15 +88,81 @@ Repo:      https://github.com/saman-taghavi/chrome-mcp-daemon
 `);
   process.exit(0);
 }
+
 if (CLI.version) {
   process.stdout.write(`${VERSION}\n`);
   process.exit(0);
 }
 
-// --stdio mode: lightweight stdio -> Streamable HTTP bridge for stdio-only harnesses (Pi, OMP, Zed, Cline, etc.)
-if (CLI.stdio) {
-  const targetPort = CLI.port;
-  const query = CLI.client ? `?client=${encodeURIComponent(CLI.client)}` : '';
+function runStatus(port) {
+  const r = http.request({ host: '127.0.0.1', port, path: '/health', method: 'GET' }, (res) => {
+    let data = '';
+    res.on('data', (c) => (data += c));
+    res.on('end', () => {
+      try {
+        const d = JSON.parse(data);
+        const mode = d.paused ? 'PAUSED' : (d.readOnly ? 'READ-ONLY' : (d.initialized ? 'LIVE' : 'INIT'));
+        console.log(`chrome-mcp-daemon v${d.version} [${mode}] on http://127.0.0.1:${d.port}/`);
+        console.log(`  chrome-devtools-mcp pid: ${d.childPid ?? 'stopped'} | remote-debug port: ${d.chromeDebugReady ? 'ready' : 'not detected'}`);
+        console.log(`  sessions: ${d.activeSessions} | queue: ${d.queueDepth} | calls: ${d.totalCalls} | uptime: ${d.uptimeSec}s`);
+        if (d.blockedDomains?.length) console.log(`  protected domains: ${d.blockedDomains.join(', ')}`);
+        for (const s of d.sessions || []) {
+          console.log(`  - ${s.client} (${s.id}) tab=${s.selectedPageId ?? '-'} ${s.paused ? '[MUTED]' : ''} idle=${s.idleSec}s`);
+        }
+      } catch {
+        console.error('Unexpected response:', data);
+        process.exit(1);
+      }
+    });
+  });
+  r.on('error', () => {
+    console.error(`chrome-mcp-daemon is not running on http://127.0.0.1:${port}/`);
+    process.exit(1);
+  });
+  r.end();
+}
+
+function runInstall(port, dryRun) {
+  const home = os.homedir();
+  const base = `http://127.0.0.1:${port}/mcp`;
+  const targets = [
+    { name: 'Claude Code', file: path.join(home, '.claude.json'), kind: 'json', key: 'mcpServers', val: { type: 'http', url: `${base}?client=claude-code` } },
+    { name: 'Antigravity', file: path.join(home, '.gemini', 'config', 'mcp_config.json'), kind: 'json', key: 'mcpServers', val: { url: `${base}?client=antigravity` } },
+    { name: 'Cursor', file: path.join(home, '.cursor', 'mcp.json'), kind: 'json', key: 'mcpServers', val: { url: `${base}?client=cursor` } },
+    { name: 'OpenCode', file: path.join(home, '.config', 'opencode', 'opencode.json'), kind: 'json', key: 'mcp', val: { type: 'remote', url: `${base}?client=opencode`, enabled: true } },
+    { name: 'Gemini CLI', file: path.join(home, '.gemini', 'settings.json'), kind: 'json', key: 'mcpServers', val: { httpUrl: `${base}?client=gemini-cli` } },
+    { name: 'Pi (stdio)', file: path.join(home, '.pi', 'agent', 'mcp.json'), kind: 'json', key: 'mcpServers', val: { command: 'npx', args: ['-y', 'chrome-mcp-daemon', '--stdio', `--port=${port}`, '--client=pi'] } },
+    { name: 'Codex CLI', file: path.join(home, '.codex', 'config.toml'), kind: 'toml', url: `${base}?client=codex` },
+  ];
+
+  let found = 0;
+  for (const t of targets) {
+    if (!fs.existsSync(t.file)) continue;
+    found++;
+    if (dryRun) {
+      console.log(`[dry-run] would update ${t.name}: ${t.file}`);
+      continue;
+    }
+    if (t.kind === 'json') {
+      const data = JSON.parse(fs.readFileSync(t.file, 'utf-8'));
+      data[t.key] = data[t.key] || {};
+      data[t.key]['chrome-devtools'] = t.val;
+      const tmp = t.file + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf-8');
+      fs.renameSync(tmp, t.file);
+    } else if (t.kind === 'toml') {
+      const txt = fs.readFileSync(t.file, 'utf-8');
+      if (!txt.includes('[mcp_servers.chrome-devtools]')) {
+        fs.appendFileSync(t.file, `${txt && !txt.endsWith('\n') ? '\n' : ''}\n[mcp_servers.chrome-devtools]\nurl = "${t.url}"\nenabled = true\n`, 'utf-8');
+      }
+    }
+    console.log(`✓ updated ${t.name}: ${t.file}`);
+  }
+  if (!found) console.log('No supported harness configs found. Copy snippets from http://127.0.0.1:' + port + '/');
+}
+
+function runStdioBridge(port, client) {
+  const query = client ? `?client=${encodeURIComponent(client)}` : '';
   const targetPath = `/mcp${query}`;
   let sessionId = null;
 
@@ -91,7 +171,7 @@ if (CLI.stdio) {
       const headers = { 'Content-Type': 'application/json' };
       if (sessionId) headers['Mcp-Session-Id'] = sessionId;
       const r = http.request(
-        { host: '127.0.0.1', port: targetPort, path: targetPath, method: 'POST', headers },
+        { host: '127.0.0.1', port, path: targetPath, method: 'POST', headers },
         (res) => {
           if (res.headers['mcp-session-id']) sessionId = res.headers['mcp-session-id'];
           let data = '';
@@ -109,7 +189,7 @@ if (CLI.stdio) {
             process.stdout.write(JSON.stringify({
               jsonrpc: '2.0',
               id: parsed.id,
-              error: { code: -32000, message: `chrome-mcp-daemon not reachable on 127.0.0.1:${targetPort}: ${err.message}` },
+              error: { code: -32000, message: `chrome-mcp-daemon not reachable on 127.0.0.1:${port}: ${err.message}` },
             }) + '\n');
           }
         } catch { /* ignore */ }
@@ -129,678 +209,716 @@ if (CLI.stdio) {
   rl.on('close', () => {
     chain.finally(() => {
       if (!sessionId) process.exit(0);
-      const r = http.request({ host: '127.0.0.1', port: targetPort, path: '/mcp', method: 'DELETE', headers: { 'Mcp-Session-Id': sessionId } }, () => process.exit(0));
+      const r = http.request({ host: '127.0.0.1', port, path: '/mcp', method: 'DELETE', headers: { 'Mcp-Session-Id': sessionId } }, () => process.exit(0));
       r.on('error', () => process.exit(0));
       r.end();
     });
   });
+}
+
+if (CLI.cmd === 'status') {
+  runStatus(CLI.port);
+} else if (CLI.cmd === 'install') {
+  runInstall(CLI.port, CLI.dryRun);
+} else if (CLI.stdio) {
+  runStdioBridge(CLI.port, CLI.client);
 } else {
+  const HOST = '127.0.0.1';
+  const PORT = CLI.port;
+  const IS_WIN = process.platform === 'win32';
+  const SESSION_TTL_MS = 60 * 60 * 1000;
+  const MAX_BODY_BYTES = 10 * 1024 * 1024;
+  const ALLOWED_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
+  const ALLOWED_ORIGINS = new Set([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
+  const CHILD_CMD = process.env.CHROME_MCP_CHILD_CMD || (IS_WIN ? 'npx.cmd' : 'npx');
+  const CHILD_ARGS = process.env.CHROME_MCP_CHILD_ARGS
+    ? JSON.parse(process.env.CHROME_MCP_CHILD_ARGS)
+    : [
+        '-y',
+        'chrome-devtools-mcp@latest',
+        '--autoConnect',
+        `--channel=${CLI.channel}`,
+        '--backgroundNewPages',
+        '--no-usage-statistics',
+        '--no-performance-crux',
+        '--allow-unrestricted-paths',
+      ];
 
-const HOST = '127.0.0.1';
-const PORT = CLI.port;
-const SESSION_TTL_MS = 60 * 60 * 1000;
-const MAX_BODY_BYTES = 10 * 1024 * 1024;
-const ALLOWED_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
-const ALLOWED_ORIGINS = new Set([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
-const IS_WIN = process.platform === 'win32';
-const CHILD_CMD = process.env.CHROME_MCP_CHILD_CMD || (IS_WIN ? 'npx.cmd' : 'npx');
-const CHILD_ARGS = process.env.CHROME_MCP_CHILD_ARGS
-  ? JSON.parse(process.env.CHROME_MCP_CHILD_ARGS)
-  : [
-      '-y',
-      'chrome-devtools-mcp@latest',
-      '--autoConnect',
-      `--channel=${CLI.channel}`,
-      '--backgroundNewPages',
-      '--no-usage-statistics',
-      '--no-performance-crux',
-      '--allow-unrestricted-paths',
-    ];
+  const PAGE_SCOPED_TOOLS = new Set([
+    'click', 'close_page', 'drag', 'emulate', 'evaluate_script', 'fill', 'fill_form',
+    'get_console_message', 'get_css_styles', 'get_network_request', 'handle_dialog',
+    'hover', 'lighthouse_audit', 'list_console_messages', 'list_network_requests',
+    'navigate_page', 'performance_analyze_insight', 'performance_start_trace',
+    'performance_stop_trace', 'press_key', 'resize_page', 'screencast_start',
+    'screencast_stop', 'set_logpoints', 'take_heapsnapshot', 'take_screenshot',
+    'take_snapshot', 'type_text', 'upload_file', 'wait_for',
+  ]);
 
-const PAGE_SCOPED_TOOLS = new Set([
-  'click', 'close_page', 'drag', 'emulate', 'evaluate_script', 'fill', 'fill_form',
-  'get_console_message', 'get_css_styles', 'get_network_request', 'handle_dialog',
-  'hover', 'lighthouse_audit', 'list_console_messages', 'list_network_requests',
-  'navigate_page', 'performance_analyze_insight', 'performance_start_trace',
-  'performance_stop_trace', 'press_key', 'resize_page', 'screencast_start',
-  'screencast_stop', 'set_logpoints', 'take_heapsnapshot', 'take_screenshot',
-  'take_snapshot', 'type_text', 'upload_file', 'wait_for',
-]);
+  const READ_ONLY_TOOLS = new Set([
+    'list_pages', 'select_page', 'take_snapshot', 'take_screenshot',
+    'list_console_messages', 'get_console_message', 'list_network_requests',
+    'get_network_request', 'get_css_styles', 'performance_analyze_insight',
+  ]);
 
-const READ_ONLY_TOOLS = new Set([
-  'list_pages', 'select_page', 'take_snapshot', 'take_screenshot',
-  'list_console_messages', 'get_console_message', 'list_network_requests',
-  'get_network_request', 'get_css_styles', 'performance_analyze_insight',
-]);
-
-let child = null;
-let initResult = null;
-let initPromise = null;
-let nextId = 1;
-let paused = false;
-let readOnly = CLI.readOnly;
-let totalCalls = 0;
-
-const pending = new Map();       // internalId -> { resolve, reject, timer }
-const sessions = new Map();      // sessionId -> { clientName, selectedPageId, paused, lastSeen }
-const pageUrls = new Map();      // pageId -> url (cached from list_pages / navigate_page)
-const blockedDomains = new Set(); // lowercase hostnames (e.g. "mail.google.com")
-const recentCalls = [];          // max 40 entries
-const debugLogs = [];            // max 100 structured log entries
-const sseClients = new Set();    // active SSE response streams
-const startedAt = Date.now();
-
-function log(level, msg, meta = {}) {
-  if (level === 'debug' && !CLI.debug) return;
-  const entry = {
-    ts: new Date().toISOString(),
-    time: new Date().toTimeString().slice(0, 8),
-    level,
-    msg,
-    ...meta,
-  };
-  debugLogs.unshift(entry);
-  if (debugLogs.length > 100) debugLogs.length = 100;
-  const metaStr = Object.keys(meta).length ? ' ' + JSON.stringify(meta) : '';
-  process.stderr.write(`[${entry.time}] [${level.toUpperCase()}] ${msg}${metaStr}\n`);
-  if (CLI.logFile) {
-    try { fs.appendFileSync(CLI.logFile, JSON.stringify(entry) + '\n'); } catch { /* ignore */ }
-  }
-}
-
-let callChain = Promise.resolve();
-let queueDepth = 0;
-
-function enqueueToolCall(fn) {
-  queueDepth++;
-  broadcastState();
-  const run = callChain.then(fn, fn);
-  callChain = run.finally(() => {
-    queueDepth--;
-    broadcastState();
-  });
-  return run;
-}
-
-function getStateSnapshot() {
-  const now = Date.now();
-  return {
-    ok: true,
-    version: VERSION,
-    port: PORT,
-    paused,
-    readOnly,
-    childPid: child?.pid ?? null,
-    initialized: Boolean(initResult),
-    uptimeSec: Math.round((now - startedAt) / 1000),
-    activeSessions: sessions.size,
-    queueDepth,
-    totalCalls,
-    blockedDomains: [...blockedDomains].sort(),
-    sessions: [...sessions.entries()].map(([id, s]) => ({
-      id: id.slice(0, 8),
-      fullId: id,
-      client: s.clientName,
-      selectedPageId: s.selectedPageId,
-      paused: Boolean(s.paused),
-      idleSec: Math.round((now - s.lastSeen) / 1000),
-    })),
-    recentCalls,
-    logs: debugLogs.slice(0, 40),
-  };
-}
-
-function broadcastState() {
-  if (sseClients.size === 0) return;
-  const payload = `event: state\ndata: ${JSON.stringify(getStateSnapshot())}\n\n`;
-  for (const res of sseClients) {
+  function loadPersistedConfig() {
     try {
-      res.write(payload);
-    } catch {
-      sseClients.delete(res);
-    }
+      if (fs.existsSync(CONFIG_PATH)) return JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf-8'));
+    } catch { /* ignore corrupted config */ }
+    return {};
   }
-}
 
-function recordCall(entry) {
-  totalCalls++;
-  recentCalls.unshift(entry);
-  if (recentCalls.length > 40) recentCalls.length = 40;
-  broadcastState();
-}
-
-function summarizeArgs(tool, args) {
-  if (!args || typeof args !== 'object') return '';
-  if (args.url) return String(args.url).slice(0, 72);
-  if (args.uid) return `uid=${String(args.uid).slice(0, 32)}`;
-  if (args.key) return `key=${String(args.key).slice(0, 24)}`;
-  if (args.filePath) return `file=${path.basename(String(args.filePath))}`;
-  if (tool === 'fill' || tool === 'fill_form' || tool === 'type_text') return '[redacted input]';
-  if (tool === 'evaluate_script') return 'script()';
-  return '';
-}
-
-function touchSession(sessionId, clientName) {
-  const now = Date.now();
-  let s = sessions.get(sessionId);
-  if (!s) {
-    s = { clientName: clientName || 'unknown', selectedPageId: null, paused: false, lastSeen: now };
-    sessions.set(sessionId, s);
-  } else {
-    s.lastSeen = now;
-    if (clientName && (s.clientName === 'unknown' || clientName !== 'unknown')) {
-      s.clientName = clientName;
-    }
-  }
-  for (const [id, info] of sessions) {
-    if (now - info.lastSeen > SESSION_TTL_MS) sessions.delete(id);
-  }
-  broadcastState();
-  return s;
-}
-
-function updatePageCacheFromText(text) {
-  if (typeof text !== 'string') return;
-  for (const line of text.split('\n')) {
-    const m = line.match(/^(\d+):.*\((https?:\/\/[^)]+)\)/);
-    if (m) pageUrls.set(Number(m[1]), m[2]);
-  }
-}
-
-function parseSelectedPageId(toolResult) {
-  const text = toolResult?.content?.[0]?.text;
-  if (typeof text !== 'string') return null;
-  updatePageCacheFromText(text);
-  const m = text.match(/^(\d+):.*\[selected\]/m);
-  return m ? Number(m[1]) : null;
-}
-
-function matchBlockedDomain(urlStr) {
-  if (!urlStr || blockedDomains.size === 0) return null;
-  try {
-    const host = new URL(urlStr).hostname.toLowerCase();
-    for (const d of blockedDomains) {
-      if (host === d || host.endsWith('.' + d)) return d;
-    }
-  } catch {
-    // ignore malformed URLs
-  }
-  return null;
-}
-
-function startChild() {
-  if (child && !child.killed) return initPromise;
-
-  initResult = null;
-  const proc = spawn(CHILD_CMD, CHILD_ARGS, {
-    stdio: ['pipe', 'pipe', 'pipe'],
-    env: process.env,
-    shell: IS_WIN && CHILD_CMD === 'npx.cmd',
-  });
-  child = proc;
-  log('info', 'spawned child mcp process', { cmd: CHILD_CMD, pid: proc.pid });
-
-  proc.stderr.on('data', (chunk) => {
-    process.stderr.write(`[chrome-devtools-mcp] ${chunk}`);
-  });
-
-  const rl = readline.createInterface({ input: proc.stdout });
-  rl.on('line', (line) => {
-    const trimmed = line.trim();
-    if (!trimmed) return;
-    let msg;
+  function savePersistedConfig() {
     try {
-      msg = JSON.parse(trimmed);
-    } catch {
-      return;
-    }
-    if (msg.id !== undefined && pending.has(msg.id)) {
-      const entry = pending.get(msg.id);
-      pending.delete(msg.id);
-      clearTimeout(entry.timer);
-      entry.resolve(msg);
-    }
-  });
-
-  proc.on('exit', (code, signal) => {
-    process.stderr.write(`[daemon] child exited (code=${code}, signal=${signal})\n`);
-    for (const [, entry] of pending) {
-      clearTimeout(entry.timer);
-      entry.reject(new Error(`chrome-devtools-mcp exited (code=${code})`));
-    }
-    pending.clear();
-    if (child === proc) {
-      child = null;
-      initResult = null;
-      initPromise = null;
-      broadcastState();
-    }
-  });
-
-  initPromise = sendToChild('initialize', {
-    protocolVersion: '2025-03-26',
-    capabilities: {},
-    clientInfo: { name: 'chrome-mcp-daemon', version: VERSION },
-  }).then((resp) => {
-    if (resp.error) throw new Error(resp.error.message || 'initialize failed');
-    initResult = resp.result;
-    writeChild({ jsonrpc: '2.0', method: 'notifications/initialized' });
-    process.stderr.write(`[daemon] initialized chrome-devtools-mcp (pid=${proc.pid})\n`);
-    broadcastState();
-    return initResult;
-  });
-
-  return initPromise;
-}
-
-function writeChild(obj) {
-  if (!child || child.killed) throw new Error('chrome-devtools-mcp is not running');
-  child.stdin.write(JSON.stringify(obj) + '\n');
-}
-
-function sendToChild(method, params, timeoutMs = 120000) {
-  const internalId = nextId++;
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      pending.delete(internalId);
-      reject(new Error(`Timed out waiting for ${method}`));
-    }, timeoutMs);
-    pending.set(internalId, { resolve, reject, timer });
-    try {
-      writeChild({ jsonrpc: '2.0', id: internalId, method, params });
+      fs.mkdirSync(CONFIG_DIR, { recursive: true });
+      const tmp = CONFIG_PATH + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify({
+        readOnly,
+        blockedDomains: [...blockedDomains].sort(),
+      }, null, 2) + '\n', 'utf-8');
+      fs.renameSync(tmp, CONFIG_PATH);
     } catch (err) {
-      pending.delete(internalId);
-      clearTimeout(timer);
-      reject(err);
+      log('warn', 'failed to save config', { err: err.message });
     }
-  });
-}
-
-function blockedResponse(message) {
-  return {
-    jsonrpc: '2.0',
-    result: { isError: true, content: [{ type: 'text', text: message }] },
-  };
-}
-
-async function handleToolCall(session, params) {
-  const name = params?.name || 'unknown';
-  const args = { ...(params?.arguments || {}) };
-  const t0 = Date.now();
-  const timeStr = new Date().toTimeString().slice(0, 8);
-
-  if (PAGE_SCOPED_TOOLS.has(name) && args.pageId === undefined && session.selectedPageId !== null) {
-    args.pageId = session.selectedPageId;
   }
 
-  const targetPageId = args.pageId ?? session.selectedPageId;
-  const argSummary = summarizeArgs(name, args);
-
-  if (paused) {
-    recordCall({ time: timeStr, client: session.clientName, tool: name, pageId: targetPageId, args: argSummary, ms: 0, ok: false });
-    return blockedResponse(`Chrome MCP access is paused by the user in http://127.0.0.1:${PORT}/`);
+  function checkChromeDebugPort() {
+    const home = os.homedir();
+    const candidates = process.platform === 'darwin'
+      ? [path.join(home, 'Library', 'Application Support', 'Google', 'Chrome', 'DevToolsActivePort')]
+      : process.platform === 'win32'
+        ? [path.join(process.env.LOCALAPPDATA || '', 'Google', 'Chrome', 'User Data', 'DevToolsActivePort')]
+        : [path.join(home, '.config', 'google-chrome', 'DevToolsActivePort'), path.join(home, '.config', 'chromium', 'DevToolsActivePort')];
+    return candidates.some((p) => {
+      try { return fs.existsSync(p); } catch { return false; }
+    });
   }
 
-  if (session.paused) {
-    recordCall({ time: timeStr, client: session.clientName, tool: name, pageId: targetPageId, args: argSummary, ms: 0, ok: false });
-    return blockedResponse(`This agent session (${session.clientName}) is muted by the user in http://127.0.0.1:${PORT}/`);
+  const saved = loadPersistedConfig();
+  let child = null;
+  let initResult = null;
+  let initPromise = null;
+  let nextId = 1;
+  let paused = false;
+  let readOnly = CLI.readOnly || Boolean(saved.readOnly);
+  let totalCalls = 0;
+
+  const pending = new Map();
+  const sessions = new Map();
+  const pageUrls = new Map();
+  const blockedDomains = new Set(Array.isArray(saved.blockedDomains) ? saved.blockedDomains : []);
+  const recentCalls = [];
+  const debugLogs = [];
+  const sseClients = new Set();
+  const startedAt = Date.now();
+
+  let callChain = Promise.resolve();
+  let queueDepth = 0;
+
+  function log(level, msg, meta = {}) {
+    if (level === 'debug' && !CLI.debug) return;
+    const entry = {
+      ts: new Date().toISOString(),
+      time: new Date().toTimeString().slice(0, 8),
+      level,
+      msg,
+      ...meta,
+    };
+    debugLogs.unshift(entry);
+    if (debugLogs.length > 100) debugLogs.length = 100;
+    const metaStr = Object.keys(meta).length ? ' ' + JSON.stringify(meta) : '';
+    process.stderr.write(`[${entry.time}] [${level.toUpperCase()}] ${msg}${metaStr}\n`);
+    if (CLI.logFile) {
+      try { fs.appendFileSync(CLI.logFile, JSON.stringify(entry) + '\n'); } catch { /* ignore */ }
+    }
   }
 
-  if (readOnly && !READ_ONLY_TOOLS.has(name)) {
-    recordCall({ time: timeStr, client: session.clientName, tool: name, pageId: targetPageId, args: argSummary, ms: 0, ok: false });
-    return blockedResponse(`Read-only mode is enabled in http://127.0.0.1:${PORT}/ — mutating tool "${name}" is blocked.`);
+  function enqueueToolCall(fn) {
+    queueDepth++;
+    broadcastState();
+    const run = callChain.then(fn, fn);
+    callChain = run.finally(() => {
+      queueDepth--;
+      broadcastState();
+    });
+    return run;
   }
 
-  // Protected domain guard (checks explicit url arg AND cached URL for target pageId).
-  const blockedArg = matchBlockedDomain(args.url);
-  const blockedTab = targetPageId != null ? matchBlockedDomain(pageUrls.get(targetPageId)) : null;
-  if (blockedArg || blockedTab) {
-    const dom = blockedArg || blockedTab;
-    recordCall({ time: timeStr, client: session.clientName, tool: name, pageId: targetPageId, args: argSummary, ms: 0, ok: false });
-    return blockedResponse(`Blocked by protected domain rule (${dom}) in http://127.0.0.1:${PORT}/`);
+  function getStateSnapshot() {
+    const now = Date.now();
+    return {
+      ok: true,
+      version: VERSION,
+      port: PORT,
+      paused,
+      readOnly,
+      chromeDebugReady: checkChromeDebugPort(),
+      childPid: child?.pid ?? null,
+      initialized: Boolean(initResult),
+      uptimeSec: Math.round((now - startedAt) / 1000),
+      activeSessions: sessions.size,
+      queueDepth,
+      totalCalls,
+      blockedDomains: [...blockedDomains].sort(),
+      sessions: [...sessions.entries()].map(([id, s]) => ({
+        id: id.slice(0, 8),
+        fullId: id,
+        client: s.clientName,
+        selectedPageId: s.selectedPageId,
+        paused: Boolean(s.paused),
+        idleSec: Math.round((now - s.lastSeen) / 1000),
+      })),
+      recentCalls,
+      logs: debugLogs.slice(0, 40),
+    };
   }
 
-  if (name === 'new_page' && args.background === undefined) {
-    args.background = true;
+  function broadcastState() {
+    if (sseClients.size === 0) return;
+    const payload = `event: state\ndata: ${JSON.stringify(getStateSnapshot())}\n\n`;
+    for (const res of sseClients) {
+      try { res.write(payload); } catch { sseClients.delete(res); }
+    }
   }
 
-  const resp = await sendToChild('tools/call', { ...params, arguments: args });
-  const ok = !resp.error && !resp.result?.isError;
+  function recordCall(entry) {
+    totalCalls++;
+    recentCalls.unshift(entry);
+    if (recentCalls.length > 40) recentCalls.length = 40;
+    broadcastState();
+  }
 
-  if (ok && resp.result) {
-    const text = resp.result?.content?.[0]?.text;
+  function summarizeArgs(tool, args) {
+    if (!args || typeof args !== 'object') return '';
+    if (args.url) return String(args.url).slice(0, 72);
+    if (args.uid) return `uid=${String(args.uid).slice(0, 32)}`;
+    if (args.key) return `key=${String(args.key).slice(0, 24)}`;
+    if (args.filePath) return `file=${path.basename(String(args.filePath))}`;
+    if (tool === 'fill' || tool === 'fill_form' || tool === 'type_text') return '[redacted input]';
+    if (tool === 'evaluate_script') return 'script()';
+    return '';
+  }
+
+  function touchSession(sessionId, clientName) {
+    const now = Date.now();
+    let s = sessions.get(sessionId);
+    if (!s) {
+      s = { clientName: clientName || 'unknown', selectedPageId: null, paused: false, lastSeen: now };
+      sessions.set(sessionId, s);
+      log('info', 'agent session connected', { client: s.clientName, session: sessionId.slice(0, 8) });
+    } else {
+      s.lastSeen = now;
+      if (clientName && clientName !== 'unknown') s.clientName = clientName;
+    }
+    for (const [id, info] of sessions) {
+      if (now - info.lastSeen > SESSION_TTL_MS) sessions.delete(id);
+    }
+    broadcastState();
+    return s;
+  }
+
+  function updatePageCacheFromText(text) {
+    if (typeof text !== 'string') return;
+    for (const line of text.split('\n')) {
+      const m = line.match(/^(\d+):.*\((https?:\/\/[^)]+)\)/);
+      if (m) pageUrls.set(Number(m[1]), m[2]);
+    }
+  }
+
+  function parseSelectedPageId(toolResult) {
+    const text = toolResult?.content?.[0]?.text;
+    if (typeof text !== 'string') return null;
     updatePageCacheFromText(text);
-    if (name === 'select_page' && typeof args.pageId === 'number') {
-      session.selectedPageId = args.pageId;
-    } else if (name === 'new_page') {
-      const created = parseSelectedPageId(resp.result);
-      if (created !== null) {
-        session.selectedPageId = created;
-        if (args.url) pageUrls.set(created, args.url);
-      }
-    } else if (name === 'navigate_page' && typeof targetPageId === 'number' && args.url) {
-      pageUrls.set(targetPageId, args.url);
-    } else if (name === 'close_page' && typeof args.pageId === 'number') {
-      pageUrls.delete(args.pageId);
-      for (const s of sessions.values()) {
-        if (s.selectedPageId === args.pageId) s.selectedPageId = null;
-      }
-    } else if (typeof args.pageId === 'number') {
-      session.selectedPageId = args.pageId;
-    }
+    const m = text.match(/^(\d+):.*\[selected\]/m);
+    return m ? Number(m[1]) : null;
   }
 
-  recordCall({
-    time: timeStr,
-    client: session.clientName,
-    tool: name,
-    pageId: args.pageId ?? session.selectedPageId,
-    args: argSummary,
-    ms: Date.now() - t0,
-    ok,
-  });
-
-  return resp;
-}
-
-function inferClientName(req, url, reqObj) {
-  const fromInit = reqObj?.method === 'initialize' ? reqObj.params?.clientInfo?.name : null;
-  if (fromInit) return fromInit;
-  const fromQuery = url?.searchParams?.get('client');
-  if (fromQuery) return fromQuery;
-  const ua = req?.headers?.['user-agent'] || '';
-  if (/claude/i.test(ua)) return 'claude-code';
-  if (/antigravity|gemini/i.test(ua)) return 'antigravity';
-  if (/opencode/i.test(ua)) return 'opencode';
-  if (/codex/i.test(ua)) return 'codex';
-  if (/cursor/i.test(ua)) return 'cursor';
-  if (/windsurf/i.test(ua)) return 'windsurf';
-  if (/oh-my-pi|\bomp\b|\bpi\b/i.test(ua)) return 'pi';
-  if (ua) return ua.split(/[\s/]/)[0].slice(0, 24);
-  return undefined;
-}
-
-async function handleRpc(reqObj, sessionId, req, url) {
-  await startChild();
-  const clientName = inferClientName(req, url, reqObj);
-  const session = touchSession(sessionId, clientName);
-
-  if (reqObj.id === undefined || reqObj.id === null) {
-    if (reqObj.method !== 'notifications/initialized') {
-      try {
-        writeChild(reqObj);
-      } catch {
-        // ignore notification errors
+  function matchBlockedDomain(urlStr) {
+    if (!urlStr || blockedDomains.size === 0) return null;
+    try {
+      const host = new URL(urlStr).hostname.toLowerCase();
+      for (const d of blockedDomains) {
+        if (host === d || host.endsWith('.' + d)) return d;
       }
-    }
+    } catch { /* ignore */ }
     return null;
   }
 
-  if (reqObj.method === 'initialize') {
-    return { jsonrpc: '2.0', id: reqObj.id, result: initResult };
+  function startChild() {
+    if (child && !child.killed) return initPromise;
+
+    initResult = null;
+    const proc = spawn(CHILD_CMD, CHILD_ARGS, {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: process.env,
+      shell: IS_WIN && CHILD_CMD === 'npx.cmd',
+    });
+    child = proc;
+    log('info', 'spawned child mcp process', { cmd: CHILD_CMD, pid: proc.pid });
+
+    proc.stderr.on('data', (chunk) => {
+      const txt = chunk.toString().trim();
+      if (txt) log('debug', 'child stderr', { text: txt.slice(0, 160) });
+    });
+
+    const rl = readline.createInterface({ input: proc.stdout });
+    rl.on('line', (line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      let msg;
+      try { msg = JSON.parse(trimmed); } catch { return; }
+      if (msg.id !== undefined && pending.has(msg.id)) {
+        const entry = pending.get(msg.id);
+        pending.delete(msg.id);
+        clearTimeout(entry.timer);
+        entry.resolve(msg);
+      }
+    });
+
+    proc.on('exit', (code, signal) => {
+      log('warn', 'child exited', { code, signal });
+      for (const [, entry] of pending) {
+        clearTimeout(entry.timer);
+        entry.reject(new Error(`chrome-devtools-mcp exited (code=${code})`));
+      }
+      pending.clear();
+      if (child === proc) {
+        child = null;
+        initResult = null;
+        initPromise = null;
+        broadcastState();
+      }
+    });
+
+    initPromise = sendToChild('initialize', {
+      protocolVersion: '2025-03-26',
+      capabilities: {},
+      clientInfo: { name: 'chrome-mcp-daemon', version: VERSION },
+    }).then((resp) => {
+      if (resp.error) throw new Error(resp.error.message || 'initialize failed');
+      initResult = resp.result;
+      writeChild({ jsonrpc: '2.0', method: 'notifications/initialized' });
+      log('info', 'chrome-devtools-mcp initialized', { pid: proc.pid });
+      broadcastState();
+      return initResult;
+    });
+
+    return initPromise;
   }
 
-  if (reqObj.method === 'ping') {
-    return { jsonrpc: '2.0', id: reqObj.id, result: {} };
+  function writeChild(obj) {
+    if (!child || child.killed) throw new Error('chrome-devtools-mcp is not running');
+    child.stdin.write(JSON.stringify(obj) + '\n');
   }
 
-  if (reqObj.method === 'tools/call') {
-    const resp = await enqueueToolCall(() => handleToolCall(session, reqObj.params));
+  function sendToChild(method, params, timeoutMs = 120000) {
+    const internalId = nextId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(internalId);
+        reject(new Error(`Timed out waiting for ${method}`));
+      }, timeoutMs);
+      pending.set(internalId, { resolve, reject, timer });
+      try {
+        writeChild({ jsonrpc: '2.0', id: internalId, method, params });
+      } catch (err) {
+        pending.delete(internalId);
+        clearTimeout(timer);
+        reject(err);
+      }
+    });
+  }
+
+  function blockedResponse(message) {
+    return {
+      jsonrpc: '2.0',
+      result: { isError: true, content: [{ type: 'text', text: message }] },
+    };
+  }
+
+  async function handleToolCall(session, params) {
+    const name = params?.name || 'unknown';
+    const args = { ...(params?.arguments || {}) };
+    const t0 = Date.now();
+    const timeStr = new Date().toTimeString().slice(0, 8);
+
+    if (PAGE_SCOPED_TOOLS.has(name) && args.pageId === undefined && session.selectedPageId !== null) {
+      args.pageId = session.selectedPageId;
+    }
+
+    const targetPageId = args.pageId ?? session.selectedPageId;
+    const argSummary = summarizeArgs(name, args);
+
+    if (paused) {
+      log('warn', 'blocked call (paused)', { client: session.clientName, tool: name });
+      recordCall({ time: timeStr, client: session.clientName, tool: name, pageId: targetPageId, args: argSummary, ms: 0, ok: false });
+      return blockedResponse(`Chrome MCP access is paused by the user in http://127.0.0.1:${PORT}/`);
+    }
+
+    if (session.paused) {
+      log('warn', 'blocked call (session muted)', { client: session.clientName, tool: name });
+      recordCall({ time: timeStr, client: session.clientName, tool: name, pageId: targetPageId, args: argSummary, ms: 0, ok: false });
+      return blockedResponse(`This agent session (${session.clientName}) is muted by the user in http://127.0.0.1:${PORT}/`);
+    }
+
+    if (readOnly && !READ_ONLY_TOOLS.has(name)) {
+      log('warn', 'blocked call (read-only)', { client: session.clientName, tool: name });
+      recordCall({ time: timeStr, client: session.clientName, tool: name, pageId: targetPageId, args: argSummary, ms: 0, ok: false });
+      return blockedResponse(`Read-only mode is enabled in http://127.0.0.1:${PORT}/ — mutating tool "${name}" is blocked.`);
+    }
+
+    const blockedArg = matchBlockedDomain(args.url);
+    const blockedTab = targetPageId != null ? matchBlockedDomain(pageUrls.get(targetPageId)) : null;
+    if (blockedArg || blockedTab) {
+      const dom = blockedArg || blockedTab;
+      log('warn', 'blocked call (protected domain)', { client: session.clientName, tool: name, domain: dom });
+      recordCall({ time: timeStr, client: session.clientName, tool: name, pageId: targetPageId, args: argSummary, ms: 0, ok: false });
+      return blockedResponse(`Blocked by protected domain rule (${dom}) in http://127.0.0.1:${PORT}/`);
+    }
+
+    if (name === 'new_page' && args.background === undefined) {
+      args.background = true;
+    }
+
+    const resp = await sendToChild('tools/call', { ...params, arguments: args });
+    const ok = !resp.error && !resp.result?.isError;
+
+    if (ok && resp.result) {
+      const text = resp.result?.content?.[0]?.text;
+      updatePageCacheFromText(text);
+      if (name === 'select_page' && typeof args.pageId === 'number') {
+        session.selectedPageId = args.pageId;
+      } else if (name === 'new_page') {
+        const created = parseSelectedPageId(resp.result);
+        if (created !== null) {
+          session.selectedPageId = created;
+          if (args.url) pageUrls.set(created, args.url);
+        }
+      } else if (name === 'navigate_page' && typeof targetPageId === 'number' && args.url) {
+        pageUrls.set(targetPageId, args.url);
+      } else if (name === 'close_page' && typeof args.pageId === 'number') {
+        pageUrls.delete(args.pageId);
+        for (const s of sessions.values()) {
+          if (s.selectedPageId === args.pageId) s.selectedPageId = null;
+        }
+      } else if (typeof args.pageId === 'number') {
+        session.selectedPageId = args.pageId;
+      }
+    }
+
+    const ms = Date.now() - t0;
+    log('debug', 'tool call', { client: session.clientName, tool: name, pageId: targetPageId, ms, ok });
+    recordCall({ time: timeStr, client: session.clientName, tool: name, pageId: args.pageId ?? session.selectedPageId, args: argSummary, ms, ok });
+    return resp;
+  }
+
+  function inferClientName(req, url, reqObj) {
+    const fromInit = reqObj?.method === 'initialize' ? reqObj.params?.clientInfo?.name : null;
+    if (fromInit) return fromInit;
+    const fromQuery = url?.searchParams?.get('client');
+    if (fromQuery) return fromQuery;
+    const ua = req?.headers?.['user-agent'] || '';
+    if (/claude/i.test(ua)) return 'claude-code';
+    if (/antigravity|gemini/i.test(ua)) return 'antigravity';
+    if (/opencode/i.test(ua)) return 'opencode';
+    if (/codex/i.test(ua)) return 'codex';
+    if (/cursor/i.test(ua)) return 'cursor';
+    if (/windsurf/i.test(ua)) return 'windsurf';
+    if (/oh-my-pi|\bomp\b|\bpi\b/i.test(ua)) return 'pi';
+    if (ua) return ua.split(/[\s/]/)[0].slice(0, 24);
+    return undefined;
+  }
+
+  async function handleRpc(reqObj, sessionId, req, url) {
+    await startChild();
+    const clientName = inferClientName(req, url, reqObj);
+    const session = touchSession(sessionId, clientName);
+
+    if (reqObj.id === undefined || reqObj.id === null) {
+      if (reqObj.method !== 'notifications/initialized') {
+        try { writeChild(reqObj); } catch { /* ignore */ }
+      }
+      return null;
+    }
+
+    if (reqObj.method === 'initialize') return { jsonrpc: '2.0', id: reqObj.id, result: initResult };
+    if (reqObj.method === 'ping') return { jsonrpc: '2.0', id: reqObj.id, result: {} };
+    if (reqObj.method === 'tools/call') {
+      const resp = await enqueueToolCall(() => handleToolCall(session, reqObj.params));
+      return { ...resp, id: reqObj.id };
+    }
+
+    const resp = await sendToChild(reqObj.method, reqObj.params);
     return { ...resp, id: reqObj.id };
   }
 
-  const resp = await sendToChild(reqObj.method, reqObj.params);
-  return { ...resp, id: reqObj.id };
-}
-
-function readBody(req) {
-  return new Promise((resolve, reject) => {
-    let data = '';
-    let bytes = 0;
-    req.on('data', (c) => {
-      bytes += c.length;
-      if (bytes > MAX_BODY_BYTES) {
-        req.destroy();
-        reject(new Error('Request body too large'));
-        return;
-      }
-      data += c;
+  function readBody(req) {
+    return new Promise((resolve, reject) => {
+      let data = '';
+      let bytes = 0;
+      req.on('data', (c) => {
+        bytes += c.length;
+        if (bytes > MAX_BODY_BYTES) {
+          req.destroy();
+          reject(new Error('Request body too large'));
+          return;
+        }
+        data += c;
+      });
+      req.on('end', () => resolve(data));
+      req.on('error', reject);
     });
-    req.on('end', () => resolve(data));
-    req.on('error', reject);
-  });
-}
-
-function isSameOriginDashboard(req) {
-  const origin = req.headers.origin;
-  if (origin && !ALLOWED_ORIGINS.has(origin)) return false;
-  return req.headers['x-dashboard-action'] === '1';
-}
-
-const server = http.createServer(async (req, res) => {
-  if (req.headers.host && !ALLOWED_HOSTS.has(req.headers.host.toLowerCase())) {
-    res.writeHead(403, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: 'Forbidden: non-local Host rejected' }));
-    return;
   }
 
-  const url = new URL(req.url, `http://${HOST}:${PORT}`);
-
-  if (req.method === 'GET' && url.pathname === '/') {
-    const html = fs.readFileSync(DASHBOARD_PATH, 'utf-8');
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-    res.end(html);
-    return;
+  function isSameOriginDashboard(req) {
+    const origin = req.headers.origin;
+    if (origin && !ALLOWED_ORIGINS.has(origin)) return false;
+    return req.headers['x-dashboard-action'] === '1';
   }
 
-  if (req.method === 'GET' && url.pathname === '/health') {
-    if (req.headers.origin && !ALLOWED_ORIGINS.has(req.headers.origin)) {
+  const server = http.createServer(async (req, res) => {
+    if (req.headers.host && !ALLOWED_HOSTS.has(req.headers.host.toLowerCase())) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'Forbidden' }));
+      res.end(JSON.stringify({ error: 'Forbidden: non-local Host rejected' }));
       return;
     }
-    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    res.end(JSON.stringify(getStateSnapshot()));
-    return;
-  }
 
-  // Live SSE feed for the dashboard
-  if (req.method === 'GET' && url.pathname === '/api/events') {
-    if (req.headers.origin && !ALLOWED_ORIGINS.has(req.headers.origin)) {
-      res.writeHead(403);
+    const url = new URL(req.url, `http://${HOST}:${PORT}`);
+
+    if (req.method === 'GET' && url.pathname === '/') {
+      const html = fs.readFileSync(DASHBOARD_PATH, 'utf-8');
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(html);
+      return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/health') {
+      if (req.headers.origin && !ALLOWED_ORIGINS.has(req.headers.origin)) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Forbidden' }));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(getStateSnapshot()));
+      return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/events') {
+      if (req.headers.origin && !ALLOWED_ORIGINS.has(req.headers.origin)) {
+        res.writeHead(403);
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });
+      sseClients.add(res);
+      res.write(`event: state\ndata: ${JSON.stringify(getStateSnapshot())}\n\n`);
+      req.on('close', () => sseClients.delete(res));
+      return;
+    }
+
+    if (url.pathname.startsWith('/api/')) {
+      if (!isSameOriginDashboard(req)) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Forbidden' }));
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/pause') {
+        paused = true;
+        log('info', 'access paused by user');
+        broadcastState();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ paused }));
+        return;
+      }
+      if (req.method === 'POST' && url.pathname === '/api/resume') {
+        paused = false;
+        log('info', 'access resumed by user');
+        broadcastState();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ paused }));
+        return;
+      }
+      if (req.method === 'POST' && url.pathname === '/api/read-only') {
+        let body = {};
+        try { body = JSON.parse((await readBody(req)) || '{}'); } catch { /* toggle */ }
+        readOnly = typeof body.enabled === 'boolean' ? body.enabled : !readOnly;
+        savePersistedConfig();
+        log('info', 'read-only toggled', { readOnly });
+        broadcastState();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ readOnly }));
+        return;
+      }
+      if (req.method === 'POST' && url.pathname === '/api/restart-child') {
+        if (child && !child.killed) child.kill('SIGTERM');
+        child = null;
+        initResult = null;
+        initPromise = null;
+        try {
+          await startChild();
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true, childPid: child?.pid ?? null }));
+        } catch (err) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: err.message }));
+        }
+        return;
+      }
+      if (req.method === 'POST' && url.pathname === '/api/logs/clear') {
+        debugLogs.length = 0;
+        recentCalls.length = 0;
+        broadcastState();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      if (req.method === 'POST' && url.pathname === '/api/blocked-domains') {
+        try {
+          const body = JSON.parse(await readBody(req));
+          const list = Array.isArray(body.domains) ? body.domains : [];
+          blockedDomains.clear();
+          for (const d of list) {
+            const clean = String(d).trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0];
+            if (clean) blockedDomains.add(clean);
+          }
+          savePersistedConfig();
+          log('info', 'protected domains updated', { count: blockedDomains.size });
+          broadcastState();
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ blockedDomains: [...blockedDomains].sort() }));
+        } catch {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Invalid JSON' }));
+        }
+        return;
+      }
+
+      const sessMatch = req.method === 'POST' && url.pathname.match(/^\/api\/sessions\/([^/]+)\/(drop|pause|resume)$/);
+      if (sessMatch) {
+        const sid = decodeURIComponent(sessMatch[1]);
+        const action = sessMatch[2];
+        if (action === 'drop') sessions.delete(sid);
+        else if (sessions.has(sid)) sessions.get(sid).paused = action === 'pause';
+        log('info', `session ${action}`, { session: sid.slice(0, 8) });
+        broadcastState();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/pages') {
+        try {
+          await startChild();
+          const resp = await enqueueToolCall(() => sendToChild('tools/call', { name: 'list_pages', arguments: {} }));
+          const text = resp?.result?.content?.[0]?.text || '';
+          updatePageCacheFromText(text);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ text }));
+        } catch (err) {
+          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: err.message }));
+        }
+        return;
+      }
+
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Unknown API route' }));
+      return;
+    }
+
+    if (url.pathname !== '/mcp') {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: `Not found. Open http://127.0.0.1:${PORT}/ or POST /mcp` }));
+      return;
+    }
+
+    if (req.headers.origin) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Forbidden: browser Origin rejected on /mcp' }));
+      return;
+    }
+
+    if (req.method === 'DELETE') {
+      const sid = req.headers['mcp-session-id'];
+      if (sid) {
+        sessions.delete(sid);
+        broadcastState();
+      }
+      res.writeHead(200);
       res.end();
       return;
     }
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      Connection: 'keep-alive',
-    });
-    sseClients.add(res);
-    res.write(`event: state\ndata: ${JSON.stringify(getStateSnapshot())}\n\n`);
-    req.on('close', () => sseClients.delete(res));
-    return;
-  }
 
-  if (url.pathname.startsWith('/api/')) {
-    if (!isSameOriginDashboard(req)) {
-      res.writeHead(403, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'Forbidden' }));
+    if (req.method === 'GET') {
+      res.writeHead(405, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Use POST /mcp (Streamable HTTP JSON responses)' }));
       return;
     }
 
-    if (req.method === 'POST' && url.pathname === '/api/pause') {
-      paused = true;
-      broadcastState();
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ paused }));
+    if (req.method !== 'POST') {
+      res.writeHead(405);
+      res.end();
       return;
     }
-    if (req.method === 'POST' && url.pathname === '/api/resume') {
-      paused = false;
-      broadcastState();
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ paused }));
+
+    let body;
+    try {
+      body = JSON.parse(await readBody(req));
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }));
       return;
     }
-    if (req.method === 'POST' && url.pathname === '/api/read-only') {
-      let body = {};
-      try { body = JSON.parse((await readBody(req)) || '{}'); } catch { /* toggle */ }
-      readOnly = typeof body.enabled === 'boolean' ? body.enabled : !readOnly;
-      broadcastState();
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ readOnly }));
-      return;
-    }
-    if (req.method === 'POST' && url.pathname === '/api/blocked-domains') {
-      try {
-        const body = JSON.parse(await readBody(req));
-        const list = Array.isArray(body.domains) ? body.domains : [];
-        blockedDomains.clear();
-        for (const d of list) {
-          const clean = String(d).trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0];
-          if (clean) blockedDomains.add(clean);
+
+    const sessionId = req.headers['mcp-session-id'] || crypto.randomUUID();
+    const headers = { 'Content-Type': 'application/json', 'Mcp-Session-Id': sessionId };
+
+    try {
+      if (Array.isArray(body)) {
+        const results = (await Promise.all(body.map((item) => handleRpc(item, sessionId, req, url)))).filter(Boolean);
+        if (results.length === 0) {
+          res.writeHead(202, { 'Mcp-Session-Id': sessionId });
+          res.end();
+          return;
         }
-        broadcastState();
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ blockedDomains: [...blockedDomains].sort() }));
-      } catch {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Invalid JSON' }));
+        res.writeHead(200, headers);
+        res.end(JSON.stringify(results));
+        return;
       }
-      return;
-    }
 
-    const sessMatch = req.method === 'POST' && url.pathname.match(/^\/api\/sessions\/([^/]+)\/(drop|pause|resume)$/);
-    if (sessMatch) {
-      const sid = decodeURIComponent(sessMatch[1]);
-      const action = sessMatch[2];
-      if (action === 'drop') sessions.delete(sid);
-      else if (sessions.has(sid)) sessions.get(sid).paused = action === 'pause';
-      broadcastState();
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true }));
-      return;
-    }
-
-    if (req.method === 'GET' && url.pathname === '/api/pages') {
-      try {
-        await startChild();
-        const resp = await enqueueToolCall(() => sendToChild('tools/call', { name: 'list_pages', arguments: {} }));
-        const text = resp?.result?.content?.[0]?.text || '';
-        updatePageCacheFromText(text);
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ text }));
-      } catch (err) {
-        res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: err.message }));
-      }
-      return;
-    }
-
-    res.writeHead(404, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: 'Unknown API route' }));
-    return;
-  }
-
-  if (url.pathname !== '/mcp') {
-    res.writeHead(404, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: `Not found. Open http://127.0.0.1:${PORT}/ or POST /mcp` }));
-    return;
-  }
-
-  if (req.headers.origin) {
-    res.writeHead(403, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: 'Forbidden: browser Origin rejected on /mcp' }));
-    return;
-  }
-
-  if (req.method === 'DELETE') {
-    const sid = req.headers['mcp-session-id'];
-    if (sid) {
-      sessions.delete(sid);
-      broadcastState();
-    }
-    res.writeHead(200);
-    res.end();
-    return;
-  }
-
-  if (req.method === 'GET') {
-    res.writeHead(405, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: 'Use POST /mcp (Streamable HTTP JSON responses)' }));
-    return;
-  }
-
-  if (req.method !== 'POST') {
-    res.writeHead(405);
-    res.end();
-    return;
-  }
-
-  let body;
-  try {
-    body = JSON.parse(await readBody(req));
-  } catch {
-    res.writeHead(400, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }));
-    return;
-  }
-
-  const sessionId = req.headers['mcp-session-id'] || crypto.randomUUID();
-  const headers = {
-    'Content-Type': 'application/json',
-    'Mcp-Session-Id': sessionId,
-  };
-
-  try {
-    if (Array.isArray(body)) {
-      const results = (await Promise.all(body.map((item) => handleRpc(item, sessionId, req, url)))).filter(Boolean);
-      if (results.length === 0) {
+      const result = await handleRpc(body, sessionId, req, url);
+      if (result === null) {
         res.writeHead(202, { 'Mcp-Session-Id': sessionId });
         res.end();
         return;
       }
       res.writeHead(200, headers);
-      res.end(JSON.stringify(results));
-      return;
+      res.end(JSON.stringify(result));
+    } catch (err) {
+      log('error', 'rpc error', { method: body?.method, err: err.message });
+      res.writeHead(500, headers);
+      res.end(JSON.stringify({
+        jsonrpc: '2.0',
+        id: body?.id ?? null,
+        error: { code: -32603, message: err.message },
+      }));
     }
+  });
 
-    const result = await handleRpc(body, sessionId, req, url);
-    if (result === null) {
-      res.writeHead(202, { 'Mcp-Session-Id': sessionId });
-      res.end();
-      return;
-    }
-    res.writeHead(200, headers);
-    res.end(JSON.stringify(result));
-  } catch (err) {
-    res.writeHead(500, headers);
-    res.end(JSON.stringify({
-      jsonrpc: '2.0',
-      id: body?.id ?? null,
-      error: { code: -32603, message: err.message },
-    }));
+  setInterval(() => {
+    if (sseClients.size > 0) broadcastState();
+  }, 3000);
+
+  server.listen(PORT, HOST, () => {
+    log('info', `chrome-mcp-daemon v${VERSION} ready`, { dashboard: `http://${HOST}:${PORT}/`, mcp: `http://${HOST}:${PORT}/mcp` });
+    startChild().catch((err) => log('error', 'startup init failed', { err: err.message }));
+  });
+
+  for (const sig of ['SIGINT', 'SIGTERM']) {
+    process.on(sig, () => {
+      for (const res of sseClients) res.end();
+      if (child && !child.killed) child.kill('SIGTERM');
+      server.close(() => process.exit(0));
+    });
   }
-});
-
-// Keep uptime ticker fresh for SSE viewers
-setInterval(() => {
-  if (sseClients.size > 0) broadcastState();
-}, 3000);
-
-server.listen(PORT, HOST, () => {
-  process.stderr.write(`[daemon] v${VERSION} dashboard: http://${HOST}:${PORT}/ | mcp: http://${HOST}:${PORT}/mcp\n`);
-  startChild().catch((err) => {
-    process.stderr.write(`[daemon] startup init failed: ${err.message}\n`);
-  });
-});
-
-for (const sig of ['SIGINT', 'SIGTERM']) {
-  process.on(sig, () => {
-    for (const res of sseClients) res.end();
-    if (child && !child.killed) child.kill('SIGTERM');
-    server.close(() => process.exit(0));
-  });
-}
 }

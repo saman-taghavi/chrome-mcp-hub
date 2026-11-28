@@ -21,10 +21,16 @@ Approve Chrome's *"Allow remote debugging?"* dialog **once**, and share that liv
    ```bash
    npx chrome-mcp-daemon
    ```
+   Or auto-configure all installed harnesses on your machine in one command:
+   ```bash
+   npx chrome-mcp-daemon install --dry-run   # preview detected configs
+   npx chrome-mcp-daemon install             # wire Claude Code, Antigravity, Cursor, OpenCode, Codex, Gemini CLI, Pi
+   npx chrome-mcp-daemon status              # check live daemon health & sessions in terminal
+   ```
    Options:
    - `--port <port>` (default `9333`, or `CHROME_MCP_PORT`)
    - `--channel <stable|canary|dev|beta>` (default `stable`)
-   - `--read-only` (start with mutating browser actions blocked)
+   - `--read-only` (start with mutating browser actions blocked; persisted to `~/.config/chrome-mcp-daemon/config.json`)
    - `--debug` (verbose structured logs, or `CHROME_MCP_DEBUG=1`)
    - `--log-file <path>` (append NDJSON logs to disk)
 3. Open **http://127.0.0.1:9333/** for the live dashboard.

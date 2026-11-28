@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>chrome-mcp-daemon — Persistent Multi-Agent Chrome MCP Bridge</title>
+  <meta name="description" content="Approve Chrome remote debugging once. Share one live Chrome session safely across Claude Code, Antigravity, OpenCode, Codex, Cursor, Windsurf, and Pi." />
+  <style>
+    :root {
+      --bg: #05070d;
+      --border: rgba(255,255,255,0.09);
+      --border-top: rgba(255,255,255,0.18);
+      --text: #f8fafc;
+      --muted: rgba(226,232,240,0.62);
+      --green: #34d399;
+      --blue: #7dd3fc;
+      --indigo: #a5b4fc;
+      --amber: #fbbf24;
+      --red: #fb7185;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 15px;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+      background:
+        radial-gradient(760px 520px at 18% 0%, rgba(99,102,241,0.18), transparent 65%),
+        radial-gradient(640px 440px at 85% 8%, rgba(56,189,248,0.14), transparent 65%),
+        radial-gradient(680px 480px at 50% 95%, rgba(52,211,153,0.10), transparent 70%);
+    }
+    .wrap { position: relative; z-index: 1; max-width: 1060px; margin: 0 auto; padding: 0 24px; }
+    .glass {
+      background: linear-gradient(180deg, rgba(255,255,255,0.07) 0%, rgba(255,255,255,0.025) 100%);
+      backdrop-filter: blur(24px) saturate(155%);
+      -webkit-backdrop-filter: blur(24px) saturate(155%);
+      border: 1px solid var(--border);
+      border-top-color: var(--border-top);
+      box-shadow: 0 1px 0 rgba(255,255,255,0.08) inset, 0 24px 48px -28px rgba(0,0,0,0.85);
+    }
+    nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 20px 0;
+      gap: 16px;
+    }
+    .logo {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--text);
+      text-decoration: none;
+    }
+    .dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: var(--green); box-shadow: 0 0 14px rgba(52,211,153,0.85);
+    }
+    .nav-links { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
+    .nav-links a { color: var(--muted); text-decoration: none; font-size: 13.5px; transition: color .15s; }
+    .nav-links a:hover { color: var(--text); }
+
+    .hero { text-align: center; padding: 64px 0 44px; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 5px 14px; border-radius: 999px;
+      font-family: var(--mono); font-size: 12px; color: var(--blue);
+      margin-bottom: 20px;
+    }
+    h1 {
+      font-size: clamp(34px, 5.5vw, 56px);
+      line-height: 1.08;
+      letter-spacing: -0.035em;
+      margin: 0 auto 18px;
+      max-width: 780px;
+      background: linear-gradient(180deg, #ffffff 30%, rgba(203,213,225,0.72) 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .lead {
+      font-size: 17px;
+      color: var(--muted);
+      max-width: 640px;
+      margin: 0 auto 30px;
+    }
+    .cta-row {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .cmd-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      padding: 11px 16px;
+      border-radius: 12px;
+      font-family: var(--mono);
+      font-size: 13.5px;
+      cursor: pointer;
+    }
+    .cmd-pill span.copy { font-size: 11.5px; color: var(--blue); }
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 11px 18px; border-radius: 12px;
+      text-decoration: none; color: var(--text); font-weight: 500; font-size: 14px;
+      transition: transform .12s, background .15s;
+    }
+    .btn:hover { background: rgba(255,255,255,0.12); }
+    .btn:active { transform: scale(0.98); }
+
+    .arch {
+      margin: 20px auto 56px;
+      border-radius: 20px;
+      padding: 26px;
+    }
+    .arch-grid {
+      display: grid;
+      grid-template-columns: 1fr auto 1.2fr auto 1fr;
+      align-items: center;
+      gap: 14px;
+    }
+    @media (max-width: 780px) {
+      .arch-grid { grid-template-columns: 1fr; }
+      .arrow { transform: rotate(90deg); justify-self: center; }
+    }
+    .node {
+      border-radius: 14px;
+      padding: 16px;
+      background: rgba(0,0,0,0.3);
+      border: 1px solid rgba(255,255,255,0.08);
+    }
+    .node h3 { margin: 0 0 6px; font-size: 13.5px; font-weight: 600; }
+    .node p { margin: 0; font-size: 12.5px; color: var(--muted); }
+    .node.center { border-color: rgba(125,211,252,0.32); background: rgba(56,189,248,0.07); }
+    .arrow { font-family: var(--mono); color: var(--blue); font-size: 18px; text-align: center; }
+
+    section.block { margin: 56px 0; }
+    .sec-title { font-size: 26px; letter-spacing: -0.025em; margin: 0 0 8px; }
+    .sec-sub { color: var(--muted); margin: 0 0 24px; }
+
+    .features {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 14px;
+    }
+    .feat { border-radius: 16px; padding: 20px; }
+    .feat h3 { margin: 0 0 6px; font-size: 15px; }
+    .feat p { margin: 0; font-size: 13.5px; color: var(--muted); }
+
+    .config-card { border-radius: 18px; padding: 20px; }
+    .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+    .tabs button {
+      font-family: var(--sans); font-size: 13px; font-weight: 500;
+      padding: 6px 13px; border-radius: 9px;
+      border: 1px solid var(--border);
+      background: rgba(255,255,255,0.04); color: var(--muted);
+      cursor: pointer; transition: all .15s;
+    }
+    .tabs button.active, .tabs button:hover {
+      color: var(--text);
+      background: rgba(125,211,252,0.14);
+      border-color: rgba(125,211,252,0.4);
+    }
+    pre {
+      margin: 0; padding: 16px; border-radius: 12px;
+      background: rgba(0,0,0,0.42); border: 1px solid rgba(255,255,255,0.07);
+      font-family: var(--mono); font-size: 12.5px; overflow-x: auto; color: #e2e8f0;
+    }
+    .config-meta {
+      display: flex; justify-content: space-between; align-items: center;
+      margin-bottom: 10px; font-family: var(--mono); font-size: 12px; color: var(--muted);
+    }
+    .copy-btn {
+      padding: 4px 10px; border-radius: 7px; font-size: 12px;
+      border: 1px solid var(--border); background: rgba(255,255,255,0.06); color: var(--text);
+      cursor: pointer;
+    }
+
+    .sec-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+    }
+    .sec-item { border-radius: 14px; padding: 16px; }
+    .sec-item strong { display: block; margin-bottom: 4px; font-size: 13.5px; color: var(--green); }
+    .sec-item span { font-size: 13px; color: var(--muted); }
+
+    footer {
+      margin: 72px 0 40px;
+      padding-top: 24px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    footer a { color: var(--blue); text-decoration: none; }
+    footer a:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <nav>
+      <a class="logo" href="#"><span class="dot"></span> chrome-mcp-daemon</a>
+      <div class="nav-links">
+        <a href="#features">Features</a>
+        <a href="#harnesses">All Harnesses</a>
+        <a href="#security">Security</a>
+        <a href="https://github.com/saman-taghavi/chrome-mcp-daemon" target="_blank" rel="noreferrer">GitHub ↗</a>
+      </div>
+    </nav>
+
+    <section class="hero">
+      <div class="badge glass">v1.1.0 · Zero Dependencies · macOS / Linux / Windows</div>
+      <h1>One approved Chrome session for all your AI coding agents.</h1>
+      <p class="lead">
+        Approve Chrome's remote debugging prompt once. Share your live signed-in browser safely across
+        Claude Code, Antigravity, OpenCode, Codex, Cursor, Windsurf, Gemini CLI, and Pi — with per-agent tab isolation and a live frosted-glass control dashboard.
+      </p>
+      <div class="cta-row">
+        <div class="cmd-pill glass" onclick="copyText('npx chrome-mcp-daemon', 'heroCopy')">
+          <span>$ npx chrome-mcp-daemon</span>
+          <span class="copy" id="heroCopy">copy</span>
+        </div>
+        <a class="btn glass" href="https://github.com/saman-taghavi/chrome-mcp-daemon" target="_blank" rel="noreferrer">View on GitHub</a>
+      </div>
+    </section>
+
+    <div class="arch glass">
+      <div class="arch-grid">
+        <div class="node">
+          <h3>AI Coding Agents</h3>
+          <p>Claude Code · Antigravity · OpenCode · Codex · Cursor · Windsurf · Pi / OMP</p>
+        </div>
+        <div class="arrow">⇄</div>
+        <div class="node center">
+          <h3>chrome-mcp-daemon (:9333)</h3>
+          <p>Streamable HTTP + <code>--stdio</code> bridge · Per-session tab isolation · FIFO queue · Protected domains · Live SSE glass UI</p>
+        </div>
+        <div class="arrow">⇄</div>
+        <div class="node">
+          <h3>Your Live Chrome (144+)</h3>
+          <p>Single <code>chrome-devtools-mcp --autoConnect</code> process · Approve once · Revoke anytime</p>
+        </div>
+      </div>
+    </div>
+
+    <section class="block" id="features">
+      <h2 class="sec-title">Built for real multi-agent workflows</h2>
+      <p class="sec-sub">Pure Node.js 20+ built-ins (~16 kB). Zero runtime dependencies. Instant startup.</p>
+      <div class="features">
+        <div class="feat glass">
+          <h3>One-Time Chrome Approval</h3>
+          <p>Keeps a single <code>chrome-devtools-mcp --autoConnect</code> process alive across agent restarts so Chrome stops nagging you on every session.</p>
+        </div>
+        <div class="feat glass">
+          <h3>Multi-Agent Tab Isolation</h3>
+          <p>Tracks each agent's own <code>selectedPageId</code> by <code>Mcp-Session-Id</code> and serializes tool calls through a FIFO queue so parallel agents never hijack each other's tab.</p>
+        </div>
+        <div class="feat glass">
+          <h3>Live Glass Dashboard</h3>
+          <p>Real-time SSE feed at <code>http://127.0.0.1:9333/</code> with Pause/Resume kill-switch, Read-Only mode, per-agent Mute/Drop, 1-click tab protection, and structured debug logs.</p>
+        </div>
+        <div class="feat glass">
+          <h3>Every Harness Supported</h3>
+          <p>Native Streamable HTTP plus built-in <code>--stdio</code> bridge mode for stdio-only harnesses (Pi, OMP, Zed, Cline). Auto-wire detected harnesses with <code>npx chrome-mcp-daemon install</code>.</p>
+        </div>
+        <div class="feat glass">
+          <h3>Persistent Guardrails</h3>
+          <p>Protected domains (email, banking, password managers) and Read-Only preferences persist in <code>~/.config/chrome-mcp-daemon/config.json</code> across restarts.</p>
+        </div>
+        <div class="feat glass">
+          <h3>Structured Logging &amp; Debugging</h3>
+          <p>Run with <code>--debug</code> and <code>--log-file</code> for NDJSON logs, redacted input previews, and live <code>npx chrome-mcp-daemon status</code> health checks.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="block" id="harnesses">
+      <h2 class="sec-title">Connect any AI harness in 5 seconds</h2>
+      <p class="sec-sub">Or run <code>npx chrome-mcp-daemon install</code> to auto-detect and configure all installed harnesses.</p>
+      <div class="config-card glass">
+        <div class="tabs">
+          <button class="active" data-k="claude" onclick="pick('claude')">Claude Code</button>
+          <button data-k="agy" onclick="pick('agy')">Antigravity</button>
+          <button data-k="opencode" onclick="pick('opencode')">OpenCode</button>
+          <button data-k="codex" onclick="pick('codex')">Codex CLI</button>
+          <button data-k="cursor" onclick="pick('cursor')">Cursor</button>
+          <button data-k="windsurf" onclick="pick('windsurf')">Windsurf</button>
+          <button data-k="gemini" onclick="pick('gemini')">Gemini CLI</button>
+          <button data-k="pi" onclick="pick('pi')">Pi / OMP (stdio)</button>
+        </div>
+        <div class="config-meta">
+          <span id="cfgPath">~/.claude.json</span>
+          <button class="copy-btn" id="cfgCopy" onclick="copyText(document.getElementById('cfgCode').textContent, 'cfgCopy')">Copy</button>
+        </div>
+        <pre id="cfgCode"></pre>
+      </div>
+    </section>
+
+    <section class="block" id="security">
+      <h2 class="sec-title">Security first, zero bypasses</h2>
+      <p class="sec-sub">Respects Chrome's native remote debugging permission model while hardening the local endpoint.</p>
+      <div class="sec-grid">
+        <div class="sec-item glass"><strong>Loopback-Only</strong><span>Binds strictly to <code>127.0.0.1</code> — never reachable from LAN or internet.</span></div>
+        <div class="sec-item glass"><strong>Browser CSRF Blocked</strong><span><code>/mcp</code> rejects any request carrying a browser <code>Origin</code> header (<code>403</code>).</span></div>
+        <div class="sec-item glass"><strong>DNS-Rebinding Blocked</strong><span>Rejects any <code>Host</code> header other than <code>127.0.0.1</code> or <code>localhost</code>.</span></div>
+        <div class="sec-item glass"><strong>Protected Domains</strong><span>Block sensitive domains (Gmail, banking) from all agent calls with 1 click.</span></div>
+      </div>
+    </section>
+
+    <footer>
+      <span>Created by <a href="https://github.com/saman-taghavi" target="_blank" rel="noreferrer">Saman Taghavi Sani (@saman-taghavi)</a> · MIT License</span>
+      <span><a href="https://github.com/saman-taghavi/chrome-mcp-daemon" target="_blank" rel="noreferrer">GitHub</a> · <a href="https://www.npmjs.com/package/chrome-mcp-daemon" target="_blank" rel="noreferrer">npm</a></span>
+    </footer>
+  </div>
+
+  <script>
+    const SNIPPETS = {
+      claude:   { path: '~/.claude.json', code: JSON.stringify({ mcpServers: { 'chrome-devtools': { type: 'http', url: 'http://127.0.0.1:9333/mcp?client=claude-code' } } }, null, 2) },
+      agy:      { path: '~/.gemini/config/mcp_config.json', code: JSON.stringify({ mcpServers: { 'chrome-devtools': { url: 'http://127.0.0.1:9333/mcp?client=antigravity' } } }, null, 2) },
+      opencode: { path: '~/.config/opencode/opencode.json', code: JSON.stringify({ mcp: { 'chrome-devtools': { type: 'remote', url: 'http://127.0.0.1:9333/mcp?client=opencode', enabled: true } } }, null, 2) },
+      codex:    { path: '~/.codex/config.toml', code: '[mcp_servers.chrome-devtools]\nurl = "http://127.0.0.1:9333/mcp?client=codex"\nenabled = true' },
+      cursor:   { path: '~/.cursor/mcp.json', code: JSON.stringify({ mcpServers: { 'chrome-devtools': { url: 'http://127.0.0.1:9333/mcp?client=cursor' } } }, null, 2) },
+      windsurf: { path: '~/.codeium/windsurf/mcp_config.json', code: JSON.stringify({ mcpServers: { 'chrome-devtools': { serverUrl: 'http://127.0.0.1:9333/mcp?client=windsurf' } } }, null, 2) },
+      gemini:   { path: '~/.gemini/settings.json', code: JSON.stringify({ mcpServers: { 'chrome-devtools': { httpUrl: 'http://127.0.0.1:9333/mcp?client=gemini-cli' } } }, null, 2) },
+      pi:       { path: '~/.pi/agent/mcp.json (or any stdio-only harness)', code: JSON.stringify({ mcpServers: { 'chrome-devtools': { command: 'npx', args: ['-y', 'chrome-mcp-daemon', '--stdio', '--client=pi'] } } }, null, 2) },
+    };
+    function pick(k) {
+      document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.k === k));
+      document.getElementById('cfgPath').textContent = SNIPPETS[k].path;
+      document.getElementById('cfgCode').textContent = SNIPPETS[k].code;
+    }
+    async function copyText(t, id) {
+      try {
+        await navigator.clipboard.writeText(t);
+        const el = document.getElementById(id);
+        const prev = el.textContent;
+        el.textContent = 'copied!';
+        setTimeout(() => (el.textContent = prev), 1400);
+      } catch {}
+    }
+    pick('claude');
+  </script>
+</body>
+</html>

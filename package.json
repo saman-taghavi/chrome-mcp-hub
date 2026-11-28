@@ -1,6 +1,6 @@
 {
   "name": "chrome-mcp-daemon",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Persistent multi-agent Streamable HTTP MCP bridge for chrome-devtools-mcp (--autoConnect) with a live control dashboard.",
   "type": "module",
   "bin": {
@@ -19,7 +19,8 @@
   "scripts": {
     "start": "node server.mjs",
     "debug": "node server.mjs --debug",
-    "test": "node --test test/server.test.mjs"
+    "test": "node --test test/server.test.mjs",
+    "release": "npx --yes changelogen --release --push"
   },
   "keywords": [
     "mcp",

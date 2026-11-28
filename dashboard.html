@@ -311,11 +311,17 @@
         </div>
       </div>
       <div class="actions">
-        <button id="refreshTabsBtn" onclick="loadPages()">Refresh Tabs</button>
+        <button id="refreshTabsBtn" onclick="loadPages()" title="Shortcut: R">Refresh Tabs</button>
+        <button id="restartBtn" onclick="restartChild()" title="Reconnect chrome-devtools-mcp">Reconnect</button>
         <button id="roBtn" onclick="toggleReadOnly()">Read-Only: Off</button>
-        <button id="toggleBtn" class="danger" onclick="togglePause()">Pause Access</button>
+        <button id="toggleBtn" class="danger" onclick="togglePause()" title="Shortcut: P">Pause Access</button>
       </div>
     </header>
+
+    <div id="chromeWarn" class="glass" style="display:none;border-radius:14px;padding:12px 16px;margin-bottom:16px;border-color:rgba(251,191,36,0.35);align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+      <span><strong>Chrome remote debugging not detected.</strong> Open <span class="mono">chrome://inspect/#remote-debugging</span> in Chrome and toggle it ON.</span>
+      <button class="sm warn" onclick="copyText('chrome://inspect/#remote-debugging','copyInspect')" id="copyInspect">Copy URL</button>
+    </div>
 
     <div class="kpis">
       <div class="kpi glass"><div class="kpi-label">Status</div><div class="kpi-val" id="kStatus">—</div></div>
@@ -388,11 +394,16 @@
       <section class="glass">
         <div class="sec-head">
           <h2>Debug Logs</h2>
-          <span class="sub" id="logsMeta">0 entries</span>
+          <div style="display:flex;align-items:center;gap:10px">
+            <span class="sub" id="logsMeta">0 entries</span>
+            <button class="sm" onclick="clearLogs()">Clear</button>
+          </div>
         </div>
         <div id="logsBody"></div>
       </section>
     </div>
+
+    <div id="toast" style="position:fixed;bottom:20px;right:20px;padding:9px 14px;border-radius:10px;background:rgba(15,23,42,0.92);border:1px solid rgba(255,255,255,0.16);backdrop-filter:blur(16px);color:#f1f5f9;font-size:12.5px;opacity:0;transform:translateY(8px);transition:opacity .18s,transform .18s;pointer-events:none;z-index:99"></div>
 
     <footer>
       <span>Built by <a href="https://github.com/saman-taghavi" target="_blank" rel="noreferrer">@saman-taghavi</a> · <a href="https://github.com/saman-taghavi/chrome-mcp-daemon" target="_blank" rel="noreferrer">chrome-mcp-daemon</a></span>
@@ -446,7 +457,8 @@
     function render(d) {
       state = d;
       document.getElementById('endpointText').textContent = mcpUrl();
-      document.getElementById('verInfo').textContent = `v${d.version || '1.0.0'} · loopback only`;
+      document.getElementById('verInfo').textContent = `v${d.version || '1.1.0'} · loopback only · R refresh · P pause`;
+      document.getElementById('chromeWarn').style.display = d.chromeDebugReady === false ? 'flex' : 'none';
 
       const dot = document.getElementById('dot');
       dot.className = 'dot' + (d.paused ? ' paused' : (!d.initialized ? ' down' : ''));
@@ -527,9 +539,28 @@
       });
     }
 
-    async function togglePause() { await api(state.paused ? '/api/resume' : '/api/pause', { method: 'POST' }); }
-    async function toggleReadOnly() { await api('/api/read-only', { method: 'POST', body: JSON.stringify({ enabled: !state.readOnly }) }); }
-    async function sessionAction(id, action) { await api(`/api/sessions/${encodeURIComponent(id)}/${action}`, { method: 'POST' }); }
+    let toastTimer;
+    function toast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.style.opacity = '1';
+      el.style.transform = 'translateY(0)';
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { el.style.opacity = '0'; el.style.transform = 'translateY(8px)'; }, 1800);
+    }
+
+    async function togglePause() { await api(state.paused ? '/api/resume' : '/api/pause', { method: 'POST' }); toast(state.paused ? 'Access resumed' : 'Access paused'); }
+    async function toggleReadOnly() { await api('/api/read-only', { method: 'POST', body: JSON.stringify({ enabled: !state.readOnly }) }); toast(state.readOnly ? 'Read-only off' : 'Read-only enabled'); }
+    async function restartChild() { toast('Reconnecting Chrome...'); await api('/api/restart-child', { method: 'POST' }); toast('Reconnected'); }
+    async function clearLogs() { await api('/api/logs/clear', { method: 'POST' }); toast('Logs cleared'); }
+    async function sessionAction(id, action) { await api(`/api/sessions/${encodeURIComponent(id)}/${action}`, { method: 'POST' }); toast(`Session ${action}`); }
+
+    async function protectHost(host) {
+      if (!host) return;
+      const next = [...new Set([...(state.blockedDomains || []), host])];
+      await api('/api/blocked-domains', { method: 'POST', body: JSON.stringify({ domains: next }) });
+      toast(`Protected ${host}`);
+    }
 
     async function addDomain() {
       const inp = document.getElementById('domainInput');
@@ -538,11 +569,13 @@
       const next = [...new Set([...(state.blockedDomains || []), val])];
       await api('/api/blocked-domains', { method: 'POST', body: JSON.stringify({ domains: next }) });
       inp.value = '';
+      toast(`Protected ${val}`);
     }
 
     async function removeDomain(dom) {
       const next = (state.blockedDomains || []).filter(x => x !== dom);
       await api('/api/blocked-domains', { method: 'POST', body: JSON.stringify({ domains: next }) });
+      toast(`Unblocked ${dom}`);
     }
 
     async function loadPages() {
@@ -556,13 +589,24 @@
         const lines = (d.text || '').split('\n').filter(l => /^\d+:/.test(l.trim()));
         meta.textContent = `${lines.length} tabs`;
         tb.innerHTML = lines.length
-          ? `<ul class="tabs-list">${lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul>`
+          ? `<ul class="tabs-list">${lines.map(l => {
+              const m = l.match(/\((https?:\/\/[^)]+)\)/);
+              let host = '';
+              try { if (m) host = new URL(m[1]).hostname; } catch {}
+              return `<li style="display:flex;justify-content:space-between;align-items:center;gap:10px"><span style="overflow:hidden;text-overflow:ellipsis">${esc(l)}</span>${host ? `<button class="sm" onclick="protectHost('${esc(host)}')">Protect</button>` : ''}</li>`;
+            }).join('')}</ul>`
           : '<div class="empty">No tabs reported.</div>';
       } catch (e) {
         meta.textContent = 'error';
         tb.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
       }
     }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT' || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'r' || e.key === 'R') loadPages();
+      if (e.key === 'p' || e.key === 'P') togglePause();
+    });
 
     selectSnippet('claude');
 

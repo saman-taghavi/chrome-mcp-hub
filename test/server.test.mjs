@@ -1,13 +1,16 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const PORT = 19333;
+const TMP_CFG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'chrome-mcp-test-'));
 
 // Tiny inline mock stdio MCP server (no Chrome needed in CI)
 const MOCK_CHILD_CODE = `
@@ -75,6 +78,7 @@ describe('chrome-mcp-daemon', () => {
     proc = spawn(process.execPath, [path.join(ROOT, 'server.mjs'), `--port=${PORT}`, '--debug'], {
       env: {
         ...process.env,
+        CHROME_MCP_CONFIG_DIR: TMP_CFG_DIR,
         CHROME_MCP_CHILD_CMD: process.execPath,
         CHROME_MCP_CHILD_ARGS: JSON.stringify(['--input-type=module', '-e', MOCK_CHILD_CODE]),
       },
@@ -92,6 +96,7 @@ describe('chrome-mcp-daemon', () => {
 
   after(() => {
     if (proc && !proc.killed) proc.kill('SIGTERM');
+    fs.rmSync(TMP_CFG_DIR, { recursive: true, force: true });
   });
 
   test('serves dashboard HTML and health JSON', async () => {
@@ -178,5 +183,22 @@ describe('chrome-mcp-daemon', () => {
     bridge.stdin.end();
     assert.equal(lines[0].id, 1);
     assert.match(lines[1].result.content[0].text, /## Pages/);
+  });
+
+  test('persists config, supports status CLI, restart-child, and logs/clear', async () => {
+    const saved = JSON.parse(fs.readFileSync(path.join(TMP_CFG_DIR, 'config.json'), 'utf-8'));
+    assert.deepEqual(saved.blockedDomains, ['mail.google.com']);
+
+    const statusOut = execFileSync(process.execPath, [path.join(ROOT, 'server.mjs'), 'status', `--port=${PORT}`], { encoding: 'utf-8' });
+    assert.match(statusOut, /chrome-mcp-daemon v1\.1\.0/);
+
+    const restart = await req('/api/restart-child', { method: 'POST', headers: { 'X-Dashboard-Action': '1' } });
+    assert.equal(restart.status, 200);
+    assert.equal(JSON.parse(restart.body).ok, true);
+
+    const clr = await req('/api/logs/clear', { method: 'POST', headers: { 'X-Dashboard-Action': '1' } });
+    assert.equal(clr.status, 200);
+    const h = JSON.parse((await req('/health')).body);
+    assert.equal(h.recentCalls.length, 0);
   });
 });

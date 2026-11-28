@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * chrome-mcp-daemon — Persistent multi-agent Streamable HTTP & stdio MCP bridge
+ * chrome-mcp-hub — Persistent multi-agent Streamable HTTP & stdio MCP bridge
  * for chrome-devtools-mcp (--autoConnect) with a live glass control dashboard.
  *
- * Author: Saman Taghavi Sani (https://github.com/saman-taghavi/chrome-mcp-daemon)
+ * Author: Saman Taghavi Sani (https://github.com/saman-taghavi/chrome-mcp-hub)
  * License: MIT
  */
 import fs from 'node:fs';
@@ -19,7 +19,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DASHBOARD_PATH = path.join(__dirname, 'dashboard.html');
 const PKG_PATH = path.join(__dirname, 'package.json');
 const VERSION = fs.existsSync(PKG_PATH) ? JSON.parse(fs.readFileSync(PKG_PATH, 'utf-8')).version : '1.1.0';
-const CONFIG_DIR = process.env.CHROME_MCP_CONFIG_DIR || path.join(os.homedir(), '.config', 'chrome-mcp-daemon');
+const CONFIG_DIR = process.env.CHROME_MCP_CONFIG_DIR || path.join(os.homedir(), '.config', 'chrome-mcp-hub');
 const CONFIG_PATH = path.join(CONFIG_DIR, 'config.json');
 
 function parseCli(argv) {
@@ -62,14 +62,14 @@ function parseCli(argv) {
 const CLI = parseCli(process.argv.slice(2));
 
 if (CLI.help) {
-  process.stdout.write(`chrome-mcp-daemon v${VERSION}
+  process.stdout.write(`chrome-mcp-hub v${VERSION}
 Persistent multi-agent MCP bridge for Chrome remote debugging (--autoConnect).
 
 Usage:
-  chrome-mcp-daemon [options]            Start the persistent daemon + dashboard
-  chrome-mcp-daemon status               Print live daemon health & active agents
-  chrome-mcp-daemon install [--dry-run]  Auto-wire detected AI coding harnesses
-  chrome-mcp-daemon --stdio              Stdio bridge for Pi, OMP, Zed, Cline, etc.
+  chrome-mcp-hub [options]            Start the persistent daemon + dashboard
+  chrome-mcp-hub status               Print live daemon health & active agents
+  chrome-mcp-hub install [--dry-run]  Auto-wire detected AI coding harnesses
+  chrome-mcp-hub --stdio              Stdio bridge for Pi, OMP, Zed, Cline, etc.
 
 Options:
   -p, --port <port>       Loopback port (default: 9333)
@@ -84,7 +84,7 @@ Options:
 
 Dashboard: http://127.0.0.1:<port>/
 MCP URL:   http://127.0.0.1:<port>/mcp
-Repo:      https://github.com/saman-taghavi/chrome-mcp-daemon
+Repo:      https://github.com/saman-taghavi/chrome-mcp-hub
 `);
   process.exit(0);
 }
@@ -102,7 +102,7 @@ function runStatus(port) {
       try {
         const d = JSON.parse(data);
         const mode = d.paused ? 'PAUSED' : (d.readOnly ? 'READ-ONLY' : (d.initialized ? 'LIVE' : 'INIT'));
-        console.log(`chrome-mcp-daemon v${d.version} [${mode}] on http://127.0.0.1:${d.port}/`);
+        console.log(`chrome-mcp-hub v${d.version} [${mode}] on http://127.0.0.1:${d.port}/`);
         console.log(`  chrome-devtools-mcp pid: ${d.childPid ?? 'stopped'} | remote-debug port: ${d.chromeDebugReady ? 'ready' : 'not detected'}`);
         console.log(`  sessions: ${d.activeSessions} | queue: ${d.queueDepth} | calls: ${d.totalCalls} | uptime: ${d.uptimeSec}s`);
         if (d.blockedDomains?.length) console.log(`  protected domains: ${d.blockedDomains.join(', ')}`);
@@ -116,7 +116,7 @@ function runStatus(port) {
     });
   });
   r.on('error', () => {
-    console.error(`chrome-mcp-daemon is not running on http://127.0.0.1:${port}/`);
+    console.error(`chrome-mcp-hub is not running on http://127.0.0.1:${port}/`);
     process.exit(1);
   });
   r.end();
@@ -131,7 +131,7 @@ function runInstall(port, dryRun) {
     { name: 'Cursor', file: path.join(home, '.cursor', 'mcp.json'), kind: 'json', key: 'mcpServers', val: { url: `${base}?client=cursor` } },
     { name: 'OpenCode', file: path.join(home, '.config', 'opencode', 'opencode.json'), kind: 'json', key: 'mcp', val: { type: 'remote', url: `${base}?client=opencode`, enabled: true } },
     { name: 'Gemini CLI', file: path.join(home, '.gemini', 'settings.json'), kind: 'json', key: 'mcpServers', val: { httpUrl: `${base}?client=gemini-cli` } },
-    { name: 'Pi (stdio)', file: path.join(home, '.pi', 'agent', 'mcp.json'), kind: 'json', key: 'mcpServers', val: { command: 'npx', args: ['-y', 'chrome-mcp-daemon', '--stdio', `--port=${port}`, '--client=pi'] } },
+    { name: 'Pi (stdio)', file: path.join(home, '.pi', 'agent', 'mcp.json'), kind: 'json', key: 'mcpServers', val: { command: 'npx', args: ['-y', 'chrome-mcp-hub', '--stdio', `--port=${port}`, '--client=pi'] } },
     { name: 'Codex CLI', file: path.join(home, '.codex', 'config.toml'), kind: 'toml', url: `${base}?client=codex` },
   ];
 
@@ -189,7 +189,7 @@ function runStdioBridge(port, client) {
             process.stdout.write(JSON.stringify({
               jsonrpc: '2.0',
               id: parsed.id,
-              error: { code: -32000, message: `chrome-mcp-daemon not reachable on 127.0.0.1:${port}: ${err.message}` },
+              error: { code: -32000, message: `chrome-mcp-hub not reachable on 127.0.0.1:${port}: ${err.message}` },
             }) + '\n');
           }
         } catch { /* ignore */ }
@@ -492,7 +492,7 @@ if (CLI.cmd === 'status') {
     initPromise = sendToChild('initialize', {
       protocolVersion: '2025-03-26',
       capabilities: {},
-      clientInfo: { name: 'chrome-mcp-daemon', version: VERSION },
+      clientInfo: { name: 'chrome-mcp-hub', version: VERSION },
     }).then((resp) => {
       if (resp.error) throw new Error(resp.error.message || 'initialize failed');
       initResult = resp.result;
@@ -910,7 +910,7 @@ if (CLI.cmd === 'status') {
   }, 3000);
 
   server.listen(PORT, HOST, () => {
-    log('info', `chrome-mcp-daemon v${VERSION} ready`, { dashboard: `http://${HOST}:${PORT}/`, mcp: `http://${HOST}:${PORT}/mcp` });
+    log('info', `chrome-mcp-hub v${VERSION} ready`, { dashboard: `http://${HOST}:${PORT}/`, mcp: `http://${HOST}:${PORT}/mcp` });
     startChild().catch((err) => log('error', 'startup init failed', { err: err.message }));
   });
 

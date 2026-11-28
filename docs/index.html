@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>chrome-mcp-daemon — Persistent Multi-Agent Chrome MCP Bridge</title>
+  <title>chrome-mcp-hub — Persistent Multi-Agent Chrome MCP Bridge</title>
   <meta name="description" content="Approve Chrome remote debugging once. Share one live Chrome session safely across Claude Code, Antigravity, OpenCode, Codex, Cursor, Windsurf, and Pi." />
   <style>
     :root {
@@ -222,12 +222,12 @@
 <body>
   <div class="wrap">
     <nav>
-      <a class="logo" href="#"><span class="dot"></span> chrome-mcp-daemon</a>
+      <a class="logo" href="#"><span class="dot"></span> chrome-mcp-hub</a>
       <div class="nav-links">
         <a href="#features">Features</a>
         <a href="#harnesses">All Harnesses</a>
         <a href="#security">Security</a>
-        <a href="https://github.com/saman-taghavi/chrome-mcp-daemon" target="_blank" rel="noreferrer">GitHub ↗</a>
+        <a href="https://github.com/saman-taghavi/chrome-mcp-hub" target="_blank" rel="noreferrer">GitHub ↗</a>
       </div>
     </nav>
 
@@ -239,11 +239,11 @@
         Claude Code, Antigravity, OpenCode, Codex, Cursor, Windsurf, Gemini CLI, and Pi — with per-agent tab isolation and a live frosted-glass control dashboard.
       </p>
       <div class="cta-row">
-        <div class="cmd-pill glass" onclick="copyText('npx chrome-mcp-daemon', 'heroCopy')">
-          <span>$ npx chrome-mcp-daemon</span>
+        <div class="cmd-pill glass" onclick="copyText('npx chrome-mcp-hub', 'heroCopy')">
+          <span>$ npx chrome-mcp-hub</span>
           <span class="copy" id="heroCopy">copy</span>
         </div>
-        <a class="btn glass" href="https://github.com/saman-taghavi/chrome-mcp-daemon" target="_blank" rel="noreferrer">View on GitHub</a>
+        <a class="btn glass" href="https://github.com/saman-taghavi/chrome-mcp-hub" target="_blank" rel="noreferrer">View on GitHub</a>
       </div>
     </section>
 
@@ -255,7 +255,7 @@
         </div>
         <div class="arrow">⇄</div>
         <div class="node center">
-          <h3>chrome-mcp-daemon (:9333)</h3>
+          <h3>chrome-mcp-hub (:9333)</h3>
           <p>Streamable HTTP + <code>--stdio</code> bridge · Per-session tab isolation · FIFO queue · Protected domains · Live SSE glass UI</p>
         </div>
         <div class="arrow">⇄</div>
@@ -284,22 +284,22 @@
         </div>
         <div class="feat glass">
           <h3>Every Harness Supported</h3>
-          <p>Native Streamable HTTP plus built-in <code>--stdio</code> bridge mode for stdio-only harnesses (Pi, OMP, Zed, Cline). Auto-wire detected harnesses with <code>npx chrome-mcp-daemon install</code>.</p>
+          <p>Native Streamable HTTP plus built-in <code>--stdio</code> bridge mode for stdio-only harnesses (Pi, OMP, Zed, Cline). Auto-wire detected harnesses with <code>npx chrome-mcp-hub install</code>.</p>
         </div>
         <div class="feat glass">
           <h3>Persistent Guardrails</h3>
-          <p>Protected domains (email, banking, password managers) and Read-Only preferences persist in <code>~/.config/chrome-mcp-daemon/config.json</code> across restarts.</p>
+          <p>Protected domains (email, banking, password managers) and Read-Only preferences persist in <code>~/.config/chrome-mcp-hub/config.json</code> across restarts.</p>
         </div>
         <div class="feat glass">
           <h3>Structured Logging &amp; Debugging</h3>
-          <p>Run with <code>--debug</code> and <code>--log-file</code> for NDJSON logs, redacted input previews, and live <code>npx chrome-mcp-daemon status</code> health checks.</p>
+          <p>Run with <code>--debug</code> and <code>--log-file</code> for NDJSON logs, redacted input previews, and live <code>npx chrome-mcp-hub status</code> health checks.</p>
         </div>
       </div>
     </section>
 
     <section class="block" id="harnesses">
       <h2 class="sec-title">Connect any AI harness in 5 seconds</h2>
-      <p class="sec-sub">Or run <code>npx chrome-mcp-daemon install</code> to auto-detect and configure all installed harnesses.</p>
+      <p class="sec-sub">Or run <code>npx chrome-mcp-hub install</code> to auto-detect and configure all installed harnesses.</p>
       <div class="config-card glass">
         <div class="tabs">
           <button class="active" data-k="claude" onclick="pick('claude')">Claude Code</button>
@@ -332,7 +332,7 @@
 
     <footer>
       <span>Created by <a href="https://github.com/saman-taghavi" target="_blank" rel="noreferrer">Saman Taghavi Sani (@saman-taghavi)</a> · MIT License</span>
-      <span><a href="https://github.com/saman-taghavi/chrome-mcp-daemon" target="_blank" rel="noreferrer">GitHub</a> · <a href="https://www.npmjs.com/package/chrome-mcp-daemon" target="_blank" rel="noreferrer">npm</a></span>
+      <span><a href="https://github.com/saman-taghavi/chrome-mcp-hub" target="_blank" rel="noreferrer">GitHub</a> · <a href="https://www.npmjs.com/package/chrome-mcp-hub" target="_blank" rel="noreferrer">npm</a></span>
     </footer>
   </div>
 
@@ -345,7 +345,7 @@
       cursor:   { path: '~/.cursor/mcp.json', code: JSON.stringify({ mcpServers: { 'chrome-devtools': { url: 'http://127.0.0.1:9333/mcp?client=cursor' } } }, null, 2) },
       windsurf: { path: '~/.codeium/windsurf/mcp_config.json', code: JSON.stringify({ mcpServers: { 'chrome-devtools': { serverUrl: 'http://127.0.0.1:9333/mcp?client=windsurf' } } }, null, 2) },
       gemini:   { path: '~/.gemini/settings.json', code: JSON.stringify({ mcpServers: { 'chrome-devtools': { httpUrl: 'http://127.0.0.1:9333/mcp?client=gemini-cli' } } }, null, 2) },
-      pi:       { path: '~/.pi/agent/mcp.json (or any stdio-only harness)', code: JSON.stringify({ mcpServers: { 'chrome-devtools': { command: 'npx', args: ['-y', 'chrome-mcp-daemon', '--stdio', '--client=pi'] } } }, null, 2) },
+      pi:       { path: '~/.pi/agent/mcp.json (or any stdio-only harness)', code: JSON.stringify({ mcpServers: { 'chrome-devtools': { command: 'npx', args: ['-y', 'chrome-mcp-hub', '--stdio', '--client=pi'] } } }, null, 2) },
     };
     function pick(k) {
       document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.k === k));

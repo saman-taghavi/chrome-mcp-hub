@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Chrome MCP Daemon</title>
+  <title>Chrome MCP Hub</title>
   <style>
     :root {
       --bg: #07090f;
@@ -303,7 +303,7 @@
       <div class="brand">
         <div class="orb"><span id="dot" class="dot"></span></div>
         <div>
-          <h1>Chrome MCP Daemon</h1>
+          <h1>Chrome MCP Hub</h1>
           <div class="endpoint-chip" onclick="copyText(mcpUrl(), 'copyLabel')" title="Click to copy MCP endpoint">
             <span id="endpointText">http://127.0.0.1:9333/mcp</span>
             <span id="copyLabel" style="opacity:0.65">copy</span>
@@ -406,7 +406,7 @@
     <div id="toast" style="position:fixed;bottom:20px;right:20px;padding:9px 14px;border-radius:10px;background:rgba(15,23,42,0.92);border:1px solid rgba(255,255,255,0.16);backdrop-filter:blur(16px);color:#f1f5f9;font-size:12.5px;opacity:0;transform:translateY(8px);transition:opacity .18s,transform .18s;pointer-events:none;z-index:99"></div>
 
     <footer>
-      <span>Built by <a href="https://github.com/saman-taghavi" target="_blank" rel="noreferrer">@saman-taghavi</a> · <a href="https://github.com/saman-taghavi/chrome-mcp-daemon" target="_blank" rel="noreferrer">chrome-mcp-daemon</a></span>
+      <span>Built by <a href="https://github.com/saman-taghavi" target="_blank" rel="noreferrer">@saman-taghavi</a> · <a href="https://github.com/saman-taghavi/chrome-mcp-hub" target="_blank" rel="noreferrer">chrome-mcp-hub</a></span>
       <span class="sub" id="verInfo">v1.0.0 · loopback only</span>
     </footer>
   </div>
@@ -449,7 +449,7 @@
         codex: `[mcp_servers.chrome-devtools]\nurl = "${base}?client=codex"`,
         cursor: JSON.stringify({ mcpServers: { 'chrome-devtools': { url: `${base}?client=cursor` } } }, null, 2),
         windsurf: JSON.stringify({ mcpServers: { 'chrome-devtools': { serverUrl: `${base}?client=windsurf` } } }, null, 2),
-        stdio: JSON.stringify({ mcpServers: { 'chrome-devtools': { command: 'npx', args: ['-y', 'chrome-mcp-daemon', '--stdio', `--port=${state.port || 9333}`, '--client=pi'] } } }, null, 2),
+        stdio: JSON.stringify({ mcpServers: { 'chrome-devtools': { command: 'npx', args: ['-y', 'chrome-mcp-hub', '--stdio', `--port=${state.port || 9333}`, '--client=pi'] } } }, null, 2),
       };
       document.getElementById('cfgPre').textContent = map[kind];
     }

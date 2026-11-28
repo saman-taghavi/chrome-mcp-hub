@@ -18,7 +18,7 @@ import readline from 'node:readline';
 const pages = {
   1: 'https://example.com/',
   2: 'https://mail.google.com/mail/u/0/',
-  3: 'https://github.com/saman-taghavi/chrome-mcp-daemon',
+  3: 'https://github.com/saman-taghavi/chrome-mcp-hub',
 };
 let selected = 1;
 const rl = readline.createInterface({ input: process.stdin });
@@ -71,7 +71,7 @@ function req(p, { method = 'GET', body, headers = {} } = {}) {
   });
 }
 
-describe('chrome-mcp-daemon', () => {
+describe('chrome-mcp-hub', () => {
   let proc;
 
   before(async () => {
@@ -102,7 +102,7 @@ describe('chrome-mcp-daemon', () => {
   test('serves dashboard HTML and health JSON', async () => {
     const html = await req('/');
     assert.equal(html.status, 200);
-    assert.match(html.body, /Chrome MCP Daemon/);
+    assert.match(html.body, /Chrome MCP Hub/);
     const health = await req('/health');
     assert.equal(health.status, 200);
     assert.equal(JSON.parse(health.body).ok, true);
@@ -190,7 +190,7 @@ describe('chrome-mcp-daemon', () => {
     assert.deepEqual(saved.blockedDomains, ['mail.google.com']);
 
     const statusOut = execFileSync(process.execPath, [path.join(ROOT, 'server.mjs'), 'status', `--port=${PORT}`], { encoding: 'utf-8' });
-    assert.match(statusOut, /chrome-mcp-daemon v1\.1\.0/);
+    assert.match(statusOut, /chrome-mcp-hub v1\.1\.0/);
 
     const restart = await req('/api/restart-child', { method: 'POST', headers: { 'X-Dashboard-Action': '1' } });
     assert.equal(restart.status, 200);

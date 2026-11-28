@@ -1,4 +1,4 @@
-# chrome-mcp-daemon
+# chrome-mcp-hub
 
 A zero-dependency, persistent **multi-agent Streamable HTTP MCP bridge** for [`chrome-devtools-mcp`](https://github.com/ChromeDevTools/chrome-devtools-mcp) (`--autoConnect`) with a live browser control dashboard.
 
@@ -8,7 +8,7 @@ Approve Chrome's *"Allow remote debugging?"* dialog **once**, and share that liv
 
 `chrome-devtools-mcp --autoConnect` runs over stdio, so every time an AI agent starts or restarts, it spawns a new process and triggers Chrome's remote debugging approval dialog again. When multiple agents run in parallel, they also compete over Chrome's shared active tab.
 
-`chrome-mcp-daemon` solves both:
+`chrome-mcp-hub` solves both:
 - **One persistent child process** — keeps a single approved `chrome-devtools-mcp --autoConnect` connection alive across agent restarts.
 - **Multi-agent safe** — tracks each agent's own `selectedPageId` per `Mcp-Session-Id` and serializes `tools/call` through a FIFO async queue so concurrent agents never hijack each other's active tab.
 - **Live Glass Dashboard (`http://127.0.0.1:9333/`)** — real-time SSE feed of connected agents, recent tool calls, open tabs, debug logs, global **Pause / Resume** kill-switch, **Read-Only** mode, **per-agent Mute / Drop**, and **Protected Domains** blocklist.
@@ -19,18 +19,18 @@ Approve Chrome's *"Allow remote debugging?"* dialog **once**, and share that liv
 1. In Chrome (144+), open `chrome://inspect/#remote-debugging` and toggle **Allow remote debugging** ON.
 2. Start the daemon:
    ```bash
-   npx chrome-mcp-daemon
+   npx chrome-mcp-hub
    ```
    Or auto-configure all installed harnesses on your machine in one command:
    ```bash
-   npx chrome-mcp-daemon install --dry-run   # preview detected configs
-   npx chrome-mcp-daemon install             # wire Claude Code, Antigravity, Cursor, OpenCode, Codex, Gemini CLI, Pi
-   npx chrome-mcp-daemon status              # check live daemon health & sessions in terminal
+   npx chrome-mcp-hub install --dry-run   # preview detected configs
+   npx chrome-mcp-hub install             # wire Claude Code, Antigravity, Cursor, OpenCode, Codex, Gemini CLI, Pi
+   npx chrome-mcp-hub status              # check live daemon health & sessions in terminal
    ```
    Options:
    - `--port <port>` (default `9333`, or `CHROME_MCP_PORT`)
    - `--channel <stable|canary|dev|beta>` (default `stable`)
-   - `--read-only` (start with mutating browser actions blocked; persisted to `~/.config/chrome-mcp-daemon/config.json`)
+   - `--read-only` (start with mutating browser actions blocked; persisted to `~/.config/chrome-mcp-hub/config.json`)
    - `--debug` (verbose structured logs, or `CHROME_MCP_DEBUG=1`)
    - `--log-file <path>` (append NDJSON logs to disk)
 3. Open **http://127.0.0.1:9333/** for the live dashboard.
@@ -96,7 +96,7 @@ Use the built-in `--stdio` bridge mode so stdio-only harnesses share the exact s
   "mcpServers": {
     "chrome-devtools": {
       "command": "npx",
-      "args": ["-y", "chrome-mcp-daemon", "--stdio", "--client=pi"]
+      "args": ["-y", "chrome-mcp-hub", "--stdio", "--client=pi"]
     }
   }
 }
@@ -104,7 +104,7 @@ Use the built-in `--stdio` bridge mode so stdio-only harnesses share the exact s
 
 ## Security Model
 
-`chrome-mcp-daemon` **never bypasses** Chrome's security controls — you still enable `chrome://inspect/#remote-debugging` and approve Chrome's prompt once, and disabling it in Chrome revokes access immediately.
+`chrome-mcp-hub` **never bypasses** Chrome's security controls — you still enable `chrome://inspect/#remote-debugging` and approve Chrome's prompt once, and disabling it in Chrome revokes access immediately.
 
 Built-in guards:
 - **Loopback-only binding** (`127.0.0.1` — never exposed to LAN or the internet).

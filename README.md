@@ -21,6 +21,16 @@ Approve Chrome's *"Allow remote debugging?"* dialog **once**, and share that liv
 - **Live Glass Dashboard (`http://127.0.0.1:9333/`)** — real-time SSE feed of connected agents, recent tool calls, open tabs, debug logs, global **Pause / Resume** kill-switch, **Read-Only** mode, **per-agent Mute / Drop**, and **Protected Domains** blocklist.
 - **Zero runtime dependencies** — pure Node.js 20+ built-ins (`http`, `child_process`, `readline`, `fs`, `crypto`).
 
+## One-Command / Agent-Friendly Setup
+
+Run one command to auto-wire all detected harnesses and start the hub:
+```bash
+npx -y chrome-mcp-hub install && npx -y chrome-mcp-hub
+```
+
+Or paste this into **Claude Code, Antigravity, Cursor, OpenCode, Codex, or Pi**:
+> `Read https://saman-taghavi.github.io/chrome-mcp-hub/llms.txt and set up chrome-mcp-hub for my harnesses.`
+
 ## Quick Start
 
 1. In Chrome (144+), open `chrome://inspect/#remote-debugging` and toggle **Allow remote debugging** ON.

@@ -239,11 +239,21 @@
         Claude Code, Antigravity, OpenCode, Codex, Cursor, Windsurf, Gemini CLI, and Pi — with per-agent tab isolation and a live frosted-glass control dashboard.
       </p>
       <div class="cta-row">
-        <div class="cmd-pill glass" onclick="copyText('npx chrome-mcp-hub', 'heroCopy')">
-          <span>$ npx chrome-mcp-hub</span>
+        <div class="cmd-pill glass" onclick="copyText('npx -y chrome-mcp-hub install && npx -y chrome-mcp-hub', 'heroCopy')">
+          <span>$ npx -y chrome-mcp-hub install &amp;&amp; npx -y chrome-mcp-hub</span>
           <span class="copy" id="heroCopy">copy</span>
         </div>
         <a class="btn glass" href="https://github.com/saman-taghavi/chrome-mcp-hub" target="_blank" rel="noreferrer">View on GitHub</a>
+      </div>
+      <div class="glass" style="max-width:740px;margin:20px auto 0;padding:12px 16px;border-radius:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;text-align:left">
+        <div style="font-size:13px;color:var(--muted)">
+          <strong style="color:var(--text)">Let your AI agent set it up:</strong>
+          <span class="mono" style="font-size:12px">Read https://saman-taghavi.github.io/chrome-mcp-hub/llms.txt and set up chrome-mcp-hub for my harnesses.</span>
+        </div>
+        <div style="display:flex;gap:8px;flex-shrink:0">
+          <button class="copy-btn" id="agentPromptCopy" onclick="copyText('Read https://saman-taghavi.github.io/chrome-mcp-hub/llms.txt and set up chrome-mcp-hub for my harnesses.', 'agentPromptCopy')">Copy Prompt</button>
+          <a class="copy-btn" href="./llms.txt" style="text-decoration:none">llms.txt</a>
+        </div>
       </div>
     </section>
 

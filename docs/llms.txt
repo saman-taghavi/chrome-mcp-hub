@@ -1,0 +1,47 @@
+# chrome-mcp-hub
+
+> Persistent multi-agent Streamable HTTP & stdio MCP hub for `chrome-devtools-mcp --autoConnect` with a live frosted-glass control dashboard.
+> Repo: https://github.com/saman-taghavi/chrome-mcp-hub
+> npm: https://www.npmjs.com/package/chrome-mcp-hub
+> Docs: https://saman-taghavi.github.io/chrome-mcp-hub/
+> Author: Saman Taghavi Sani (@saman-taghavi) · MIT License
+
+## One-Command Agent Setup
+
+1. Ask the user to enable Chrome remote debugging once: open `chrome://inspect/#remote-debugging` in Chrome (144+) and toggle it ON.
+2. Auto-wire all detected AI coding harnesses (Claude Code, Antigravity, Cursor, OpenCode, Codex, Gemini CLI, Pi):
+   ```bash
+   npx -y chrome-mcp-hub install
+   ```
+   *(Pass `--dry-run` first to preview.)*
+3. Start the persistent daemon in the background (or terminal multiplexer like `hc` / `tmux`):
+   ```bash
+   npx -y chrome-mcp-hub
+   ```
+4. Verify health and Chrome connection:
+   ```bash
+   npx -y chrome-mcp-hub status
+   ```
+
+## Endpoints
+
+- Dashboard UI: `http://127.0.0.1:9333/`
+- Streamable HTTP MCP: `http://127.0.0.1:9333/mcp?client=<harness-name>`
+- Health JSON: `http://127.0.0.1:9333/health`
+- Stdio bridge (for Pi, OMP, Zed, Cline, etc.): `npx -y chrome-mcp-hub --stdio --client=<name>`
+
+## CLI Options
+
+- `-p, --port <port>` (default `9333`)
+- `--channel <stable|canary|dev|beta>` (default `stable`)
+- `--read-only` (block mutating browser actions; persisted in `~/.config/chrome-mcp-daemon/config.json`)
+- `--debug` (verbose logs)
+- `--log-file <path>` (append NDJSON logs)
+- `--stdio --client <name>` (stdio-to-HTTP proxy for stdio-only harnesses)
+
+## Security Rules
+
+- Loopback-only (`127.0.0.1`).
+- `/mcp` rejects any browser `Origin` header (`403`).
+- Non-local `Host` headers are rejected (`403`).
+- Never bypass Chrome's remote debugging prompt; the user approves once and can pause/mute/protect domains live at `http://127.0.0.1:9333/`.

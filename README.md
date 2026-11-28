@@ -1,6 +1,13 @@
 # chrome-mcp-hub
 
-A zero-dependency, persistent **multi-agent Streamable HTTP MCP bridge** for [`chrome-devtools-mcp`](https://github.com/ChromeDevTools/chrome-devtools-mcp) (`--autoConnect`) with a live browser control dashboard.
+[![CI](https://github.com/saman-taghavi/chrome-mcp-hub/actions/workflows/ci.yml/badge.svg)](https://github.com/saman-taghavi/chrome-mcp-hub/actions/workflows/ci.yml)
+[![npm version](https://img.shields.io/npm/v/chrome-mcp-hub.svg)](https://www.npmjs.com/package/chrome-mcp-hub)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![Docs](https://img.shields.io/badge/Docs-GitHub%20Pages-34d399)](https://saman-taghavi.github.io/chrome-mcp-hub/)
+
+A zero-dependency, persistent **multi-agent Streamable HTTP & stdio MCP hub** for [`chrome-devtools-mcp`](https://github.com/ChromeDevTools/chrome-devtools-mcp) (`--autoConnect`) with a live frosted-glass control dashboard.
+
+**Live Docs:** [saman-taghavi.github.io/chrome-mcp-hub](https://saman-taghavi.github.io/chrome-mcp-hub/)
 
 Approve Chrome's *"Allow remote debugging?"* dialog **once**, and share that live browser session safely across **Claude Code, Antigravity, Cursor, Windsurf, and multiple concurrent subagents** — without repeat popups on every restart.
 

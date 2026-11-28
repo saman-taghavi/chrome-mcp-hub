@@ -1,6 +1,6 @@
 {
   "name": "chrome-mcp-hub",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Persistent multi-agent Streamable HTTP MCP bridge for chrome-devtools-mcp (--autoConnect) with a live control dashboard.",
   "type": "module",
   "bin": {
@@ -43,7 +43,7 @@
     "type": "git",
     "url": "git+https://github.com/saman-taghavi/chrome-mcp-hub.git"
   },
-  "homepage": "https://github.com/saman-taghavi/chrome-mcp-hub#readme",
+  "homepage": "https://saman-taghavi.github.io/chrome-mcp-hub/",
   "bugs": {
     "url": "https://github.com/saman-taghavi/chrome-mcp-hub/issues"
   }

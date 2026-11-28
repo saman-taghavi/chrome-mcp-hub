@@ -224,9 +224,11 @@
     <nav>
       <a class="logo" href="#"><span class="dot"></span> chrome-mcp-hub</a>
       <div class="nav-links">
+        <a href="#quickstart">Quick Start</a>
         <a href="#features">Features</a>
         <a href="#harnesses">All Harnesses</a>
         <a href="#security">Security</a>
+        <a href="./llms.txt">llms.txt</a>
         <a href="https://github.com/saman-taghavi/chrome-mcp-hub" target="_blank" rel="noreferrer">GitHub ↗</a>
       </div>
     </nav>
@@ -245,15 +247,15 @@
         </div>
         <a class="btn glass" href="https://github.com/saman-taghavi/chrome-mcp-hub" target="_blank" rel="noreferrer">View on GitHub</a>
       </div>
-      <div class="glass" style="max-width:740px;margin:20px auto 0;padding:12px 16px;border-radius:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;text-align:left">
-        <div style="font-size:13px;color:var(--muted)">
-          <strong style="color:var(--text)">Let your AI agent set it up:</strong>
-          <span class="mono" style="font-size:12px">Read https://saman-taghavi.github.io/chrome-mcp-hub/llms.txt and set up chrome-mcp-hub for my harnesses.</span>
+      <div class="glass" id="quickstart" style="max-width:780px;margin:22px auto 0;padding:16px 18px;border-radius:16px;text-align:left">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px;flex-wrap:wrap">
+          <strong style="font-size:13.5px;color:var(--green)">Quick Start — One Line for Any AI Agent</strong>
+          <div style="display:flex;gap:8px">
+            <button class="copy-btn" id="agentPromptCopy" onclick="copyText('Read https://saman-taghavi.github.io/chrome-mcp-hub/llms.txt and set up chrome-mcp-hub for all my coding agents.', 'agentPromptCopy')">Copy Line</button>
+            <a class="copy-btn" href="./llms.txt" style="text-decoration:none">llms.txt</a>
+          </div>
         </div>
-        <div style="display:flex;gap:8px;flex-shrink:0">
-          <button class="copy-btn" id="agentPromptCopy" onclick="copyText('Read https://saman-taghavi.github.io/chrome-mcp-hub/llms.txt and set up chrome-mcp-hub for my harnesses.', 'agentPromptCopy')">Copy Prompt</button>
-          <a class="copy-btn" href="./llms.txt" style="text-decoration:none">llms.txt</a>
-        </div>
+        <pre style="padding:11px 13px;font-size:12px">Read https://saman-taghavi.github.io/chrome-mcp-hub/llms.txt and set up chrome-mcp-hub for all my coding agents.</pre>
       </div>
     </section>
 

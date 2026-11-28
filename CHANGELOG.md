@@ -2,6 +2,12 @@
 
 All notable changes to `chrome-mcp-hub` are documented here (managed with [`changelogen`](https://github.com/unjs/changelogen)).
 
+## [v1.1.2](https://github.com/saman-taghavi/chrome-mcp-hub/compare/v1.1.1...v1.1.2) (2026-11-28)
+
+### Documentation
+- Point npm `homepage` directly to the GitHub Pages docs site (`https://saman-taghavi.github.io/chrome-mcp-hub/`)
+- Highlight single-line AI-agent Quick Start prompt at the top of README and docs site
+
 ## [v1.1.1](https://github.com/saman-taghavi/chrome-mcp-hub/compare/v1.1.0...v1.1.1) (2026-11-28)
 
 ### Documentation

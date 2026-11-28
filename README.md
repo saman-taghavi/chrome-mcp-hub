@@ -21,28 +21,25 @@ Approve Chrome's *"Allow remote debugging?"* dialog **once**, and share that liv
 - **Live Glass Dashboard (`http://127.0.0.1:9333/`)** — real-time SSE feed of connected agents, recent tool calls, open tabs, debug logs, global **Pause / Resume** kill-switch, **Read-Only** mode, **per-agent Mute / Drop**, and **Protected Domains** blocklist.
 - **Zero runtime dependencies** — pure Node.js 20+ built-ins (`http`, `child_process`, `readline`, `fs`, `crypto`).
 
-## One-Command / Agent-Friendly Setup
-
-Run one command to auto-wire all detected harnesses and start the hub:
-```bash
-npx -y chrome-mcp-hub install && npx -y chrome-mcp-hub
-```
-
-Or paste this into **Claude Code, Antigravity, Cursor, OpenCode, Codex, or Pi**:
-> `Read https://saman-taghavi.github.io/chrome-mcp-hub/llms.txt and set up chrome-mcp-hub for my harnesses.`
-
 ## Quick Start
 
+### Option 1 — One-line AI Agent Setup (fastest)
+Paste this single line into **Claude Code, Antigravity, Cursor, OpenCode, Codex, Gemini CLI, or Pi**:
+
+```text
+Read https://saman-taghavi.github.io/chrome-mcp-hub/llms.txt and set up chrome-mcp-hub for all my coding agents.
+```
+
+### Option 2 — One-command Terminal Setup
 1. In Chrome (144+), open `chrome://inspect/#remote-debugging` and toggle **Allow remote debugging** ON.
-2. Start the daemon:
+2. Auto-wire all detected harnesses and start the hub:
    ```bash
-   npx chrome-mcp-hub
+   npx -y chrome-mcp-hub install && npx -y chrome-mcp-hub
    ```
-   Or auto-configure all installed harnesses on your machine in one command:
+   Useful commands:
    ```bash
-   npx chrome-mcp-hub install --dry-run   # preview detected configs
-   npx chrome-mcp-hub install             # wire Claude Code, Antigravity, Cursor, OpenCode, Codex, Gemini CLI, Pi
-   npx chrome-mcp-hub status              # check live daemon health & sessions in terminal
+   npx -y chrome-mcp-hub install --dry-run   # preview detected configs
+   npx -y chrome-mcp-hub status              # check live daemon health & sessions in terminal
    ```
    Options:
    - `--port <port>` (default `9333`, or `CHROME_MCP_PORT`)

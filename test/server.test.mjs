@@ -190,7 +190,7 @@ describe('chrome-mcp-hub', () => {
     assert.deepEqual(saved.blockedDomains, ['mail.google.com']);
 
     const statusOut = execFileSync(process.execPath, [path.join(ROOT, 'server.mjs'), 'status', `--port=${PORT}`], { encoding: 'utf-8' });
-    assert.match(statusOut, /chrome-mcp-hub v1\.1\.0/);
+    assert.match(statusOut, /chrome-mcp-hub v\d+\.\d+\.\d+/);
 
     const restart = await req('/api/restart-child', { method: 'POST', headers: { 'X-Dashboard-Action': '1' } });
     assert.equal(restart.status, 200);

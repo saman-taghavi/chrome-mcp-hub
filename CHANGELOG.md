@@ -2,6 +2,12 @@
 
 All notable changes to `chrome-mcp-hub` are documented here (managed with [`changelogen`](https://github.com/unjs/changelogen)).
 
+## [v1.1.1](https://github.com/saman-taghavi/chrome-mcp-hub/compare/v1.1.0...v1.1.1) (2026-11-28)
+
+### Documentation
+- Add CI, npm, MIT, and GitHub Pages badges to README
+- Add one-command setup (`npx -y chrome-mcp-hub install && npx -y chrome-mcp-hub`), copyable AI-agent setup prompt, and `llms.txt`
+
 ## [v1.1.0](https://github.com/saman-taghavi/chrome-mcp-hub/compare/v1.0.0...v1.1.0) (2026-11-28)
 
 ### Features

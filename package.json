@@ -1,6 +1,6 @@
 {
   "name": "chrome-mcp-hub",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Persistent multi-agent Streamable HTTP MCP bridge for chrome-devtools-mcp (--autoConnect) with a live control dashboard.",
   "type": "module",
   "bin": {

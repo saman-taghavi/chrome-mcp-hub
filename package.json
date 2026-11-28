@@ -4,7 +4,7 @@
   "description": "Persistent multi-agent Streamable HTTP MCP bridge for chrome-devtools-mcp (--autoConnect) with a live control dashboard.",
   "type": "module",
   "bin": {
-    "chrome-mcp-daemon": "./server.mjs"
+    "chrome-mcp-daemon": "server.mjs"
   },
   "files": [
     "server.mjs",
@@ -41,7 +41,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/saman-taghavi/chrome-mcp-daemon.git"
+    "url": "git+https://github.com/saman-taghavi/chrome-mcp-daemon.git"
   },
   "homepage": "https://github.com/saman-taghavi/chrome-mcp-daemon#readme",
   "bugs": {

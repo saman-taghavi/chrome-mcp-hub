@@ -58,9 +58,9 @@ rl.on('line', (line) => {
 });
 `;
 
-function req(p, { method = 'GET', body, headers = {} } = {}) {
+function req(p, { method = 'GET', body, headers = {} } = {}, port = PORT) {
   return new Promise((resolve, reject) => {
-    const r = http.request({ host: '127.0.0.1', port: PORT, path: p, method, headers }, (res) => {
+    const r = http.request({ host: '127.0.0.1', port, path: p, method, headers }, (res) => {
       let data = '';
       res.on('data', (c) => (data += c));
       res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: data }));
@@ -200,5 +200,219 @@ describe('chrome-mcp-hub', () => {
     assert.equal(clr.status, 200);
     const h = JSON.parse((await req('/health')).body);
     assert.equal(h.recentCalls.length, 0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Profile scoping: mock child derives pages from the CHROME_MCP_TARGETS_FILE
+// fixture (each target carries a mockPageId), like Chrome would.
+// ---------------------------------------------------------------------------
+const PORT2 = 19334;
+const MOCK_PROFILE_CHILD = `
+import readline from 'node:readline';
+import fs from 'node:fs';
+const F = process.env.CHROME_MCP_TARGETS_FILE;
+const load = () => JSON.parse(fs.readFileSync(F, 'utf-8'));
+const save = (t) => fs.writeFileSync(F, JSON.stringify(t));
+let selected = 1;
+const send = (id, result) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\\n');
+const text = (s) => ({ content: [{ type: 'text', text: s }] });
+const pagesText = () => '## Pages\\n' + load().map((t) => t.mockPageId + ': ' + t.title + ' (' + t.url + ')' + (t.mockPageId === selected ? ' [selected]' : '')).join('\\n');
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  const m = JSON.parse(line);
+  if (m.id === undefined) return;
+  if (m.method === 'initialize') return send(m.id, { protocolVersion: '2025-03-26', capabilities: { tools: {} }, serverInfo: { name: 'mock', version: '1' } });
+  if (m.method !== 'tools/call') return send(m.id, {});
+  const { name, arguments: a = {} } = m.params;
+  const t = load();
+  if (name === 'list_pages') return send(m.id, text(pagesText()));
+  if (name === 'select_page') { selected = a.pageId; return send(m.id, text('Selected ' + selected)); }
+  if (name === 'new_page') {
+    const ctx = fs.readFileSync(F + '.newctx', 'utf-8').trim();
+    const id = Math.max(...t.map((x) => x.mockPageId)) + 1;
+    t.push({ targetId: 'N' + id, type: 'page', url: a.url, title: '', browserContextId: ctx, mockPageId: id });
+    save(t); selected = id; return send(m.id, text(pagesText()));
+  }
+  if (name === 'navigate_page') { t.find((x) => x.mockPageId === a.pageId).url = a.url; save(t); return send(m.id, text('navigated')); }
+  if (name === 'close_page') { save(t.filter((x) => x.mockPageId !== a.pageId)); return send(m.id, text('closed')); }
+  const pid = a.pageId ?? selected;
+  return send(m.id, text(name + '@' + pid));
+});
+`;
+
+const FIXTURE = () => [
+  { targetId: 'T1', type: 'page', mockPageId: 1, browserContextId: 'ctxA', title: 'Inbox - me@work.com - Mail', url: 'https://mail.example/work' },
+  { targetId: 'T2', type: 'page', mockPageId: 2, browserContextId: 'ctxB', title: 'Inbox - me@gmail.com - Gmail', url: 'https://mail.google.com/personal' },
+  { targetId: 'T3', type: 'page', mockPageId: 3, browserContextId: 'ctxA', title: 'Docs', url: 'https://docs.example/a' },
+  { targetId: 'T4', type: 'page', mockPageId: 4, browserContextId: 'ctxB', title: 'Docs', url: 'https://docs.example/a' },
+  { targetId: 'T5', type: 'page', mockPageId: 5, browserContextId: 'ctxA', title: 'Wiki', url: 'https://wiki.example/' },
+  { targetId: 'T6', type: 'page', mockPageId: 6, browserContextId: 'ctxC', title: 'Other', url: 'https://other.example/' },
+];
+
+describe('chrome-mcp-hub profile scoping', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chrome-mcp-prof-'));
+  const targetsFile = path.join(dir, 'targets.json');
+  const cfgFile = path.join(dir, 'config.json');
+  const env = { ...process.env, CHROME_MCP_CONFIG_DIR: dir, CHROME_MCP_TARGETS_FILE: targetsFile };
+  const writeCfg = (extra = {}) => fs.writeFileSync(cfgFile, JSON.stringify({
+    profiles: { work: { anchor: 'me@work.com' }, personal: { anchor: 'ME@gmail.com' }, ghost: { anchor: 'nobody@nowhere.com' } },
+    ...extra,
+  }));
+  const call = async (mcpPath, name, args = {}, headers = {}) => {
+    const r = await req(mcpPath, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) }, PORT2);
+    return JSON.parse(r.body).result.content[0].text;
+  };
+  let proc;
+
+  before(async () => {
+    fs.writeFileSync(targetsFile, JSON.stringify(FIXTURE()));
+    fs.writeFileSync(targetsFile + '.newctx', 'ctxA');
+    writeCfg();
+    proc = spawn(process.execPath, [path.join(ROOT, 'server.mjs'), `--port=${PORT2}`], {
+      env: { ...env, CHROME_MCP_CHILD_CMD: process.execPath, CHROME_MCP_CHILD_ARGS: JSON.stringify(['--input-type=module', '-e', MOCK_PROFILE_CHILD]) },
+      stdio: ['ignore', 'ignore', 'ignore'],
+    });
+    for (let i = 0; i < 30; i++) {
+      try { if (JSON.parse((await req('/health', {}, PORT2)).body).initialized) return; } catch {}
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error('Daemon failed to initialize');
+  });
+
+  after(() => {
+    if (proc && !proc.killed) proc.kill('SIGTERM');
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  test('query-bound session sees only its profile, annotated; ambiguous pages dropped', async () => {
+    const t = await call('/mcp?profile=work', 'list_pages');
+    assert.match(t, /## Pages/);
+    assert.match(t, /1: Inbox - me@work.com - Mail .*\[profile: work\]/);
+    assert.match(t, /5: Wiki .*\[profile: work\]/);
+    assert.doesNotMatch(t, /^2:/m);
+    assert.doesNotMatch(t, /^[34]: Docs/m);
+    assert.doesNotMatch(t, /^6:/m);
+  });
+
+  test('blocks foreign and ambiguous pages, allows own pages', async () => {
+    assert.match(await call('/mcp?profile=work', 'click', { pageId: 2 }), /not in this profile/);
+    assert.match(await call('/mcp?profile=work', 'click', { pageId: 3 }), /not in this profile/);
+    assert.match(await call('/mcp?profile=work', 'select_page', { pageId: 6 }), /not in this profile/);
+    assert.equal(await call('/mcp?profile=work', 'click', { pageId: 1 }), 'click@1');
+    assert.match(await call('/mcp?profile=work', 'click'), /no page selected/);
+  });
+
+  test('multi-profile union via query list, header and path form', async () => {
+    for (const [p, h] of [['/mcp?profile=work,personal', {}], ['/mcp', { 'X-Chrome-Profile': 'work, personal' }], ['/mcp/work+personal', {}]]) {
+      const t = await call(p, 'list_pages', {}, h);
+      assert.match(t, /1: .*\[profile: work\]/);
+      assert.match(t, /2: .*\[profile: personal\]/);
+      assert.doesNotMatch(t, /^6:/m);
+      assert.equal(await call(p, 'click', { pageId: 2 }, h), 'click@2');
+      assert.match(await call(p, 'click', { pageId: 6 }, h), /not in this profile/);
+    }
+  });
+
+  test('unbound session is unchanged', async () => {
+    const t = await call('/mcp', 'list_pages');
+    assert.match(t, /^6: Other/m);
+    assert.doesNotMatch(t, /\[profile:/);
+    assert.equal(await call('/mcp', 'click', { pageId: 2 }), 'click@2');
+  });
+
+  test('unknown profile and unmatched anchor fail closed', async () => {
+    assert.match(await call('/mcp?profile=nope', 'list_pages'), /Unknown profile "nope"/);
+    assert.match(await call('/mcp?profile=ghost', 'click', { pageId: 1 }), /no open tab contains its anchor/);
+    assert.match(await call('/mcp?profile=work,nope', 'list_pages'), /Unknown profile "nope"/);
+  });
+
+  test('new_page opens inside the bound profile (profile arg, default first, unbound arg blocked)', async () => {
+    const targets = () => JSON.parse(fs.readFileSync(targetsFile, 'utf-8'));
+    const last = () => targets().at(-1);
+
+    const single = await call('/mcp?profile=work', 'new_page', { url: 'https://real.example/' });
+    assert.match(single, /Opened in profile: work/);
+    assert.doesNotMatch(single, /first bound profile/);
+    assert.deepEqual([last().browserContextId, last().url], ['ctxA', 'https://real.example/']);
+
+    const missing = await call('/mcp?profile=work,personal', 'new_page', { url: 'https://real.example/b' });
+    assert.match(missing, /Opened in profile: work.*first bound profile was used/s);
+    assert.equal(last().browserContextId, 'ctxA');
+
+    const chosen = await call('/mcp?profile=work,personal', 'new_page', { url: 'https://real.example/c', profile: 'personal' });
+    assert.match(chosen, /Opened in profile: personal/);
+    assert.deepEqual([last().browserContextId, last().url], ['ctxB', 'https://real.example/c']);
+
+    const blank = await call('/mcp?profile=personal', 'new_page', { url: 'about:blank' });
+    assert.match(blank, /Opened in profile: personal/);
+    assert.equal(last().url, 'about:blank');
+
+    assert.match(await call('/mcp?profile=work', 'new_page', { url: 'https://x.example/', profile: 'personal' }), /not bound to this session/);
+
+    // createTarget refused for a context: the window.open fallback branch is used instead
+    const fx = FIXTURE();
+    fx.find((x) => x.browserContextId === 'ctxB').createTargetFails = true;
+    fs.writeFileSync(targetsFile, JSON.stringify(fx));
+    assert.match(await call('/mcp?profile=personal', 'new_page', { url: 'https://real.example/d' }), /Opened in profile: personal/);
+    assert.deepEqual([last().targetId[0], last().browserContextId, last().url], ['W', 'ctxB', 'https://real.example/d']);
+    fs.writeFileSync(targetsFile, JSON.stringify(FIXTURE()));
+  });
+
+  test('defaultProfile applies to unbound sessions; requireProfile fails them closed; config is re-read live', async () => {
+    writeCfg({ defaultProfile: 'work' });
+    const t = await call('/mcp', 'list_pages');
+    assert.match(t, /\[profile: work\]/);
+    assert.doesNotMatch(t, /^2:/m);
+    assert.match(await call('/mcp?profile=personal', 'list_pages'), /^2: .*\[profile: personal\]/m);
+
+    writeCfg({ requireProfile: true });
+    assert.match(await call('/mcp', 'list_pages'), /requires a profile/);
+    assert.match(await call('/mcp?profile=work', 'list_pages'), /\[profile: work\]/);
+    writeCfg();
+  });
+
+  test('GET /api/profiles lists contexts with emails and names; sessions report their profiles', async () => {
+    const r = await req('/api/profiles', { headers: { 'X-Dashboard-Action': '1' } }, PORT2);
+    const d = JSON.parse(r.body);
+    assert.equal(d.contexts.length, 3);
+    const a = d.contexts.find((c) => c.id === 'ctxA');
+    assert.deepEqual(a.emails, ['me@work.com']);
+    assert.deepEqual(a.profiles, ['work']);
+    assert.equal(a.tabs, 3);
+    const h = JSON.parse((await req('/health', {}, PORT2)).body);
+    assert.ok(h.sessions.some((s) => s.profiles.includes('work')));
+  });
+
+  test('profiles CLI lists, adds and removes; the running daemon picks changes up', async () => {
+    const cli = (...a) => execFileSync(process.execPath, [path.join(ROOT, 'server.mjs'), 'profiles', ...a], { encoding: 'utf-8', env });
+    assert.match(cli(), /me@gmail.com/);
+    assert.match(cli(), /name: work/);
+    cli('add', 'late', 'wiki');
+    assert.match(await call('/mcp?profile=late', 'list_pages'), /5: Wiki .*\[profile: late\]/);
+    cli('remove', 'late');
+    assert.match(await call('/mcp?profile=late', 'list_pages'), /Unknown profile "late"/);
+    assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(cfgFile, 'utf-8')).profiles).sort(), ['ghost', 'personal', 'work']);
+  });
+});
+
+describe('profiles.pageContext', () => {
+  test('matches tabs whose title list_pages shortened with "..."; stays ambiguity-safe', async () => {
+    const { pageContext } = await import('../profiles.mjs');
+    const targets = [
+      { url: 'https://a.test/', title: 'A very long page title that list_pages will certainly cut short', browserContextId: 'ctx1' },
+      { url: 'https://b.test/', title: 'Same', browserContextId: 'ctx1' },
+      { url: 'https://b.test/', title: 'Same', browserContextId: 'ctx2' },
+    ];
+    assert.equal(pageContext({ url: 'https://a.test/', title: 'A very long page title that list_pages will cert...' }, targets), 'ctx1');
+    assert.equal(pageContext({ url: 'https://a.test/', title: 'Another title...' }, targets), null);
+    assert.equal(pageContext({ url: 'https://b.test/', title: 'Same' }, targets), null);
+  });
+});
+
+describe('profiles.parsePageLines', () => {
+  test('reads untitled tabs that list_pages prints without parentheses', async () => {
+    const { parsePageLines } = await import('../profiles.mjs');
+    const pages = parsePageLines('## Pages\n4: Title (https://a.test/) [selected]\n33: about:blank');
+    assert.deepEqual(pages.map((p) => [p.id, p.url]), [[4, 'https://a.test/'], [33, 'about:blank']]);
   });
 });

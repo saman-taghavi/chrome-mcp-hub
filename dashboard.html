@@ -340,6 +340,14 @@
         <div id="sessionsBody"></div>
       </section>
 
+      <section class="glass">
+        <div class="sec-head">
+          <h2>Chrome Profiles</h2>
+          <button class="sm" onclick="loadProfiles()">Refresh</button>
+        </div>
+        <div class="pad" id="profilesBody"><span class="sub">loading...</span></div>
+      </section>
+
       <div class="two-col">
         <section class="glass">
           <div class="sec-head">
@@ -482,11 +490,12 @@
         sb.innerHTML = '<div class="empty">No active agent sessions right now.</div>';
       } else {
         sb.innerHTML = `<table>
-          <thead><tr><th>Agent</th><th>Session</th><th>Active Tab</th><th>Status</th><th>Last Seen</th><th></th></tr></thead>
+          <thead><tr><th>Agent</th><th>Session</th><th>Profile</th><th>Active Tab</th><th>Status</th><th>Last Seen</th><th></th></tr></thead>
           <tbody>${d.sessions.map(s => `
             <tr>
               <td><strong>${esc(s.client)}</strong></td>
               <td class="mono">${esc(s.id)}</td>
+              <td>${s.profiles && s.profiles.length ? s.profiles.map(n => `<span class="pill ok">${esc(n)}</span>`).join(' ') : '<span class="sub">any</span>'}</td>
               <td>${s.selectedPageId != null ? `<span class="pill tab">tab #${s.selectedPageId}</span>` : '<span class="sub">none</span>'}</td>
               <td><span class="pill ${s.paused ? 'warn' : 'ok'}">${s.paused ? 'muted' : 'active'}</span></td>
               <td class="mono">${s.idleSec}s ago</td>
@@ -577,6 +586,18 @@
       await api('/api/blocked-domains', { method: 'POST', body: JSON.stringify({ domains: next }) });
       toast(`Unblocked ${dom}`);
     }
+
+    async function loadProfiles() {
+      const el = document.getElementById('profilesBody');
+      try {
+        const d = await (await api('/api/profiles')).json();
+        if (d.error) { el.innerHTML = `<div class="empty">${esc(d.error)}</div>`; return; }
+        el.innerHTML = d.contexts.length
+          ? `<table><thead><tr><th>Name</th><th>Tabs</th><th>E-mails seen in titles</th></tr></thead><tbody>${d.contexts.map(c => `<tr><td>${c.profiles.length ? c.profiles.map(n => `<span class="pill ok">${esc(n)}</span>`).join(' ') : '<span class="sub">unnamed</span>'}</td><td>${c.tabs}</td><td class="mono">${esc(c.emails.join(', ') || '-')}</td></tr>`).join('')}</tbody></table><div class="sub" style="margin-top:8px">Name one: chrome-mcp-hub profiles add &lt;name&gt; &lt;anchor&gt; &middot; connect agents with /mcp?profile=&lt;name&gt;</div>`
+          : '<div class="empty">No open tabs.</div>';
+      } catch (e) { el.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+    }
+    loadProfiles();
 
     async function loadPages() {
       const tb = document.getElementById('tabsBody');

@@ -14,6 +14,10 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import {
+  devToolsActivePortCandidates, getTargets, createTargetInContext, closeTarget, readConfig, writeConfig, listContexts,
+  parseProfileList, resolveProfiles, closeBrowserConnection, parsePageLines, pageContext, filterListPages,
+} from './profiles.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DASHBOARD_PATH = path.join(__dirname, 'dashboard.html');
@@ -35,6 +39,7 @@ function parseCli(argv) {
     client: '',
     help: false,
     version: false,
+    args: [],
   };
   const positional = [];
   for (let i = 0; i < argv.length; i++) {
@@ -55,7 +60,10 @@ function parseCli(argv) {
     else if (a.startsWith('--channel=')) opts.channel = a.split('=')[1];
     else if (!a.startsWith('-')) positional.push(a);
   }
-  if (positional[0] === 'install' || positional[0] === 'status') opts.cmd = positional[0];
+  if (['install', 'status', 'profiles'].includes(positional[0])) {
+    opts.cmd = positional[0];
+    opts.args = positional.slice(1);
+  }
   return opts;
 }
 
@@ -69,6 +77,9 @@ Usage:
   chrome-mcp-hub [options]            Start the persistent daemon + dashboard
   chrome-mcp-hub status               Print live daemon health & active agents
   chrome-mcp-hub install [--dry-run]  Auto-wire detected AI coding harnesses
+  chrome-mcp-hub profiles             List Chrome profiles (tabs, e-mails seen, configured name)
+  chrome-mcp-hub profiles add <name> <anchor>   Name a profile by text in one of its tabs
+  chrome-mcp-hub profiles remove <name>
   chrome-mcp-hub --stdio              Stdio bridge for Pi, OMP, Zed, Cline, etc.
 
 Options:
@@ -84,6 +95,7 @@ Options:
 
 Dashboard: http://127.0.0.1:<port>/
 MCP URL:   http://127.0.0.1:<port>/mcp
+Profiles:  /mcp?profile=work  |  /mcp?profile=work,personal  |  /mcp/work+personal
 Repo:      https://github.com/saman-taghavi/chrome-mcp-hub
 `);
   process.exit(0);
@@ -120,6 +132,43 @@ function runStatus(port) {
     process.exit(1);
   });
   r.end();
+}
+
+async function runProfiles(args) {
+  const [sub, name, anchor] = args;
+  const cfg = readConfig(CONFIG_PATH);
+  cfg.profiles = cfg.profiles || {};
+  if (sub === 'add') {
+    if (!name || !anchor) { console.error('Usage: chrome-mcp-hub profiles add <name> <anchor>'); process.exit(1); }
+    cfg.profiles[name] = { anchor };
+    writeConfig(CONFIG_PATH, cfg);
+    console.log(`Profile "${name}" -> anchor "${anchor}". Use http://127.0.0.1:${CLI.port}/mcp?profile=${encodeURIComponent(name)}`);
+    return;
+  }
+  if (sub === 'remove') {
+    if (!name || !cfg.profiles[name]) { console.error(`No profile named "${name ?? ''}".`); process.exit(1); }
+    delete cfg.profiles[name];
+    writeConfig(CONFIG_PATH, cfg);
+    console.log(`Removed profile "${name}".`);
+    return;
+  }
+  if (sub) { console.error('Usage: chrome-mcp-hub profiles [add <name> <anchor> | remove <name>]'); process.exit(1); }
+  try {
+    const ctxs = listContexts(await getTargets(), cfg.profiles);
+    if (!ctxs.length) console.log('No open tabs found.');
+    ctxs.forEach((c, i) => {
+      console.log(`Profile #${i + 1}  ${c.tabs} tab(s)  name: ${c.profiles.join(', ') || '(unnamed)'}`);
+      console.log(`  e-mails seen in titles: ${c.emails.join(', ') || '(none)'}`);
+    });
+    console.log('\nName one with: chrome-mcp-hub profiles add <name> <anchor>   (anchor = an e-mail above or any text in a tab title/url)');
+    const names = Object.entries(cfg.profiles).map(([n, p]) => `${n} (${p.anchor})`);
+    if (names.length) console.log(`Configured: ${names.join(', ')}`);
+  } catch (err) {
+    console.error(err.message);
+    process.exit(1);
+  } finally {
+    closeBrowserConnection();
+  }
 }
 
 function runInstall(port, dryRun) {
@@ -218,6 +267,8 @@ function runStdioBridge(port, client) {
 
 if (CLI.cmd === 'status') {
   runStatus(CLI.port);
+} else if (CLI.cmd === 'profiles') {
+  runProfiles(CLI.args);
 } else if (CLI.cmd === 'install') {
   runInstall(CLI.port, CLI.dryRun);
 } else if (CLI.stdio) {
@@ -269,26 +320,14 @@ if (CLI.cmd === 'status') {
 
   function savePersistedConfig() {
     try {
-      fs.mkdirSync(CONFIG_DIR, { recursive: true });
-      const tmp = CONFIG_PATH + '.tmp';
-      fs.writeFileSync(tmp, JSON.stringify({
-        readOnly,
-        blockedDomains: [...blockedDomains].sort(),
-      }, null, 2) + '\n', 'utf-8');
-      fs.renameSync(tmp, CONFIG_PATH);
+      writeConfig(CONFIG_PATH, { ...readConfig(CONFIG_PATH), readOnly, blockedDomains: [...blockedDomains].sort() });
     } catch (err) {
       log('warn', 'failed to save config', { err: err.message });
     }
   }
 
   function checkChromeDebugPort() {
-    const home = os.homedir();
-    const candidates = process.platform === 'darwin'
-      ? [path.join(home, 'Library', 'Application Support', 'Google', 'Chrome', 'DevToolsActivePort')]
-      : process.platform === 'win32'
-        ? [path.join(process.env.LOCALAPPDATA || '', 'Google', 'Chrome', 'User Data', 'DevToolsActivePort')]
-        : [path.join(home, '.config', 'google-chrome', 'DevToolsActivePort'), path.join(home, '.config', 'chromium', 'DevToolsActivePort')];
-    return candidates.some((p) => {
+    return devToolsActivePortCandidates().some((p) => {
       try { return fs.existsSync(p); } catch { return false; }
     });
   }
@@ -364,6 +403,7 @@ if (CLI.cmd === 'status') {
         fullId: id,
         client: s.clientName,
         selectedPageId: s.selectedPageId,
+        profiles: effectiveProfiles(s).names || [],
         paused: Boolean(s.paused),
         idleSec: Math.round((now - s.lastSeen) / 1000),
       })),
@@ -398,17 +438,18 @@ if (CLI.cmd === 'status') {
     return '';
   }
 
-  function touchSession(sessionId, clientName) {
+  function touchSession(sessionId, clientName, profiles) {
     const now = Date.now();
     let s = sessions.get(sessionId);
     if (!s) {
-      s = { clientName: clientName || 'unknown', selectedPageId: null, paused: false, lastSeen: now };
+      s = { clientName: clientName || 'unknown', selectedPageId: null, paused: false, lastSeen: now, profiles: [] };
       sessions.set(sessionId, s);
       log('info', 'agent session connected', { client: s.clientName, session: sessionId.slice(0, 8) });
     } else {
       s.lastSeen = now;
       if (clientName && clientName !== 'unknown') s.clientName = clientName;
     }
+    if (profiles?.length && !s.profiles.length) s.profiles = profiles; // sticky: a session cannot rebind
     for (const [id, info] of sessions) {
       if (now - info.lastSeen > SESSION_TTL_MS) sessions.delete(id);
     }
@@ -535,6 +576,107 @@ if (CLI.cmd === 'status') {
     };
   }
 
+  async function listPagesText() {
+    const resp = await sendToChild('tools/call', { name: 'list_pages', arguments: {} });
+    return resp?.result?.content?.[0]?.text || '';
+  }
+
+  /** Explicit binding, else config `defaultProfile`; `{names}` | `{error}` | `{names: []}` (unbound). */
+  function effectiveProfiles(session) {
+    if (session.profiles?.length) return { names: session.profiles };
+    const cfg = readConfig(CONFIG_PATH);
+    const names = parseProfileList(cfg.defaultProfile);
+    if (names.length) return { names };
+    if (cfg.requireProfile === true) return { error: 'This hub requires a profile: connect with /mcp?profile=<name> (see `chrome-mcp-hub profiles`).' };
+    return { names: [] };
+  }
+
+  /** Profile gate for a bound session: `{error}` (fail closed), `{unbound: true}` or `{contexts, targets}`. */
+  async function profileGate(session, name, targetPageId) {
+    const eff = effectiveProfiles(session);
+    if (eff.error) return eff;
+    if (!eff.names.length) return { unbound: true };
+    const label = eff.names.join(', ');
+    let targets;
+    try { targets = await getTargets(); } catch (err) { return { error: `Profile "${label}": ${err.message}` }; }
+    const r = resolveProfiles(eff.names, readConfig(CONFIG_PATH).profiles, targets);
+    if (r.error) return r;
+    const gate = { contexts: r.contexts, targets, label };
+    if (name === 'list_pages' || name === 'new_page') return gate;
+    if (targetPageId == null) {
+      return PAGE_SCOPED_TOOLS.has(name)
+        ? { error: `Profile "${label}": no page selected; call select_page or pass pageId of a page in this profile.` }
+        : gate;
+    }
+    const page = parsePageLines(await listPagesText()).find((x) => x.id === targetPageId);
+    if (!page || !r.contexts.has(pageContext(page, targets))) {
+      return { error: `Blocked: page ${targetPageId} is not in this profile ("${label}"). Use list_pages to see this profile's pages.` };
+    }
+    return gate;
+  }
+
+  /** Open a tab directly inside a bound profile (CDP Target.createTarget with browserContextId). */
+  async function profileNewPage(session, params, args, gate) {
+    const { profile: wanted, ...childArgs } = args;
+    const names = [...gate.contexts.values()];
+    if (wanted && !names.includes(wanted)) {
+      return blockedResponse(`Blocked: profile "${wanted}" is not bound to this session (bound: ${names.join(', ')}).`);
+    }
+    const name = wanted || names[0];
+    const note = !wanted && names.length > 1 ? ` No "profile" argument given, so the first bound profile was used (bound: ${names.join(', ')}).` : '';
+    const contextId = [...gate.contexts].find(([, n]) => n === name)[0];
+    const idsBefore = new Set(parsePageLines(await listPagesText()).map((x) => x.id));
+    let targetId;
+    try { targetId = await createTargetInContext(contextId); } catch (err) {
+      log('warn', 'createTarget failed, falling back to verify-and-close', { err: err.message });
+      return verifyNewPage(params, childArgs, gate);
+    }
+    let fresh = [];
+    for (let i = 0; i < 28; i++) { // chrome-devtools-mcp learns about the new target a moment after Chrome creates it
+      fresh = parsePageLines(await listPagesText()).filter((x) => !idsBefore.has(x.id) && x.url === 'about:blank');
+      if (fresh.length >= 1) break;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    if (fresh.length !== 1) {
+      log('warn', 'new_page: could not identify new tab', { fresh: fresh.length, newLines: parsePageLines(await listPagesText()).filter((x) => !idsBefore.has(x.id)).map((x) => x.line.slice(0, 80)) });
+      try { await closeTarget(targetId); } catch { /* best effort */ }
+      return blockedResponse(`Blocked: could not identify the new tab opened in profile "${name}"; it was closed. Use navigate_page on an existing tab of this profile instead.`);
+    }
+    const pageId = fresh[0].id;
+    if (childArgs.url && childArgs.url !== 'about:blank') {
+      const nav = await sendToChild('tools/call', { name: 'navigate_page', arguments: { pageId, url: childArgs.url } });
+      if (nav.error || nav.result?.isError) return nav;
+      pageUrls.set(pageId, childArgs.url);
+    }
+    await sendToChild('tools/call', { name: 'select_page', arguments: { pageId } });
+    session.selectedPageId = pageId;
+    return { jsonrpc: '2.0', result: { content: [{ type: 'text', text: `Opened new page ${pageId}${childArgs.url ? ` (${childArgs.url})` : ''}.\nOpened in profile: ${name}.${note}` }] } };
+  }
+
+  /** Fallback: let the child open about:blank, verify Chrome put it in a bound profile, then navigate; close and block otherwise. */
+  async function verifyNewPage(params, args, gate) {
+    const before = new Set(gate.targets.map((t) => t.targetId));
+    const resp = await sendToChild('tools/call', { ...params, arguments: { ...args, url: 'about:blank' } });
+    if (resp.error || resp.result?.isError) return resp;
+    const created = parseSelectedPageId(resp.result);
+    let fresh = [];
+    try { fresh = (await getTargets({ fresh: true })).filter((t) => !before.has(t.targetId)); } catch { /* fail closed below */ }
+    if (fresh.length > 1) fresh = fresh.filter((t) => t.url === 'about:blank');
+    const landed = fresh.length === 1 ? gate.contexts.get(fresh[0].browserContextId) : null;
+    if (landed && created !== null) {
+      let out = resp;
+      if (args.url && args.url !== 'about:blank') {
+        const nav = await sendToChild('tools/call', { name: 'navigate_page', arguments: { pageId: created, url: args.url } });
+        if (nav.error || nav.result?.isError) return nav;
+      }
+      const first = out.result?.content?.[0];
+      if (first?.type === 'text') out = { ...out, result: { ...out.result, content: [{ ...first, text: `${first.text}\nOpened in profile: ${landed}` }, ...out.result.content.slice(1)] } };
+      return out;
+    }
+    if (created !== null) await sendToChild('tools/call', { name: 'close_page', arguments: { pageId: created } });
+    return blockedResponse(`Blocked: new_page did not open in profile "${gate.label}" (it landed in another Chrome profile or could not be verified) and was closed. Use navigate_page on an existing tab of this profile instead.`);
+  }
+
   async function handleToolCall(session, params) {
     const name = params?.name || 'unknown';
     const args = { ...(params?.arguments || {}) };
@@ -579,7 +721,19 @@ if (CLI.cmd === 'status') {
       args.background = true;
     }
 
-    const resp = await sendToChild('tools/call', { ...params, arguments: args });
+    const gate = await profileGate(session, name, targetPageId);
+    if (gate.error) {
+      log('warn', 'blocked call (profile)', { client: session.clientName, tool: name });
+      recordCall({ time: timeStr, client: session.clientName, tool: name, pageId: targetPageId, args: argSummary, ms: 0, ok: false });
+      return blockedResponse(gate.error);
+    }
+
+    const resp = !gate.unbound && name === 'new_page'
+      ? await profileNewPage(session, params, args, gate)
+      : await sendToChild('tools/call', { ...params, arguments: args });
+    if (!gate.unbound && name === 'list_pages' && !resp.error && resp.result?.content?.[0]?.type === 'text') {
+      resp.result.content[0].text = filterListPages(resp.result.content[0].text, gate.targets, gate.contexts);
+    }
     const ok = !resp.error && !resp.result?.isError;
 
     if (ok && resp.result) {
@@ -631,7 +785,8 @@ if (CLI.cmd === 'status') {
   async function handleRpc(reqObj, sessionId, req, url) {
     await startChild();
     const clientName = inferClientName(req, url, reqObj);
-    const session = touchSession(sessionId, clientName);
+    const bound = parseProfileList(req?.headers?.['x-chrome-profile'] || url?.searchParams?.get('profile') || url?.pathname?.replace(/^\/mcp\/?/, '').split('/')[0] && decodeURIComponent(url.pathname.replace(/^\/mcp\/?/, '').split('/')[0]));
+    const session = touchSession(sessionId, clientName, bound);
 
     if (reqObj.id === undefined || reqObj.id === null) {
       if (reqObj.method !== 'notifications/initialized') {
@@ -806,6 +961,17 @@ if (CLI.cmd === 'status') {
         return;
       }
 
+      if (req.method === 'GET' && url.pathname === '/api/profiles') {
+        const profiles = readConfig(CONFIG_PATH).profiles || {};
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        try {
+          res.end(JSON.stringify({ configured: profiles, contexts: listContexts(await getTargets(), profiles) }));
+        } catch (err) {
+          res.end(JSON.stringify({ configured: profiles, contexts: [], error: err.message }));
+        }
+        return;
+      }
+
       if (req.method === 'GET' && url.pathname === '/api/pages') {
         try {
           await startChild();
@@ -826,7 +992,7 @@ if (CLI.cmd === 'status') {
       return;
     }
 
-    if (url.pathname !== '/mcp') {
+    if (url.pathname !== '/mcp' && !url.pathname.startsWith('/mcp/')) {
       res.writeHead(404, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: `Not found. Open http://127.0.0.1:${PORT}/ or POST /mcp` }));
       return;

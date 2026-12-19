@@ -30,6 +30,14 @@
 - Health JSON: `http://127.0.0.1:9333/health`
 - Stdio bridge (for Pi, OMP, Zed, Cline, etc.): `npx -y chrome-mcp-hub --stdio --client=<name>`
 
+## Profile Scoping (several Chrome profiles)
+
+Bind an agent to one or more Chrome profiles so it cannot see or touch other profiles' tabs:
+1. `npx -y chrome-mcp-hub profiles` lists profiles (tab count, e-mails seen in titles).
+2. `npx -y chrome-mcp-hub profiles add <name> <anchor>` names one by text in a tab title/URL (e.g. an e-mail address).
+3. Connect with `http://127.0.0.1:9333/mcp?profile=<name>` (also `?profile=a,b`, `/mcp/a+b`, or header `X-Chrome-Profile`).
+Config keys: `profiles`, `defaultProfile`, `requireProfile`. Fails closed on unknown profile/anchor. Tabs are matched by URL+title; needs Node >= 22. `GET /api/profiles` returns contexts.
+
 ## CLI Options
 
 - `-p, --port <port>` (default `9333`)

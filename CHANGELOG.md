@@ -2,6 +2,16 @@
 
 All notable changes to `chrome-mcp-hub` are documented here (managed with [`changelogen`](https://github.com/unjs/changelogen)).
 
+## v1.2.0
+
+### Features
+- Profile scoping: bind an MCP session to one or several Chrome profiles via `/mcp?profile=a,b`, `/mcp/a+b` or `X-Chrome-Profile`; `list_pages` is filtered and annotated, foreign tabs are blocked, `new_page` is verified and closed if it lands elsewhere
+- `chrome-mcp-hub profiles [add <name> <anchor> | remove <name>]` CLI, `GET /api/profiles` and a dashboard panel
+- `new_page` for bound sessions opens the tab inside the chosen profile via `Target.createTarget` (optional `profile` argument; falls back to `window.open` from the profile's own tab when Chrome refuses `createTarget`); `npm run test:live` checks it against a real Chrome
+- One shared, lazily opened Chrome websocket (multiplexed, reconnects once, `getTargets` cached ~300 ms) so Chrome's remote-debugging prompt is not triggered repeatedly
+- Config `defaultProfile` and `requireProfile`
+- Requires Node >= 22 (global WebSocket)
+
 ## [v1.1.2](https://github.com/saman-taghavi/chrome-mcp-hub/compare/v1.1.1...v1.1.2) (2026-11-28)
 
 ### Documentation

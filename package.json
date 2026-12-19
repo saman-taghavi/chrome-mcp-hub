@@ -1,6 +1,6 @@
 {
   "name": "chrome-mcp-hub",
-  "version": "1.1.2",
+  "version": "1.2.0",
   "description": "Persistent multi-agent Streamable HTTP MCP bridge for chrome-devtools-mcp (--autoConnect) with a live control dashboard.",
   "type": "module",
   "bin": {
@@ -8,18 +8,20 @@
   },
   "files": [
     "server.mjs",
+    "profiles.mjs",
     "dashboard.html",
     "server.json",
     "README.md",
     "LICENSE"
   ],
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.0.0"
   },
   "scripts": {
     "start": "node server.mjs",
     "debug": "node server.mjs --debug",
     "test": "node --test test/server.test.mjs",
+    "test:live": "node test/live.mjs",
     "release": "npx --yes changelogen --release --push"
   },
   "keywords": [

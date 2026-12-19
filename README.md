@@ -116,6 +116,57 @@ Use the built-in `--stdio` bridge mode so stdio-only harnesses share the exact s
 }
 ```
 
+## Profile scoping
+
+**The problem:** you are signed into several Chrome profiles (say `work` and `personal`) and every agent connected to the hub can see every tab. An agent working for one profile must never read or touch another profile's tabs.
+
+**Setup in 3 steps** (needs Node >= 22 and Chrome remote debugging on; Chrome asks nothing extra):
+
+1. List your Chrome profiles (works without the daemon running):
+   ```bash
+   npx -y chrome-mcp-hub profiles
+   ```
+   Each profile is shown with its tab count and the e-mails seen in its tab titles. Chrome gives profiles anonymous ids, so you name them yourself.
+2. Name a profile by an anchor, any text that appears in a tab title or URL of that profile (case-insensitive):
+   ```bash
+   npx -y chrome-mcp-hub profiles add work me@work.com
+   npx -y chrome-mcp-hub profiles add personal me@gmail.com
+   ```
+   (`profiles remove <name>` deletes one. Stored under `profiles` in `~/.config/chrome-mcp-hub/config.json`; the running daemon re-reads it on every call.)
+3. Connect the agent with a profile in its URL:
+   `http://127.0.0.1:9333/mcp?profile=work` (one), `?profile=work,personal` (several), or the path form `http://127.0.0.1:9333/mcp/work+personal` for clients that mangle query strings. The header `X-Chrome-Profile: work,personal` works too. A session's binding is sticky.
+
+Client examples:
+
+```bash
+# Claude Code
+claude mcp add --transport http chrome-work "http://127.0.0.1:9333/mcp?profile=work&client=claude-code"
+```
+```toml
+# Codex CLI (~/.codex/config.toml)
+[mcp_servers.chrome-work]
+url = "http://127.0.0.1:9333/mcp/work"
+```
+```json
+{ "mcpServers": { "chrome-work": { "url": "http://127.0.0.1:9333/mcp?profile=work" } } }
+```
+
+What a bound agent gets:
+- `list_pages` shows only the bound profiles' tabs, each line suffixed ` [profile: work]`.
+- Any call on a tab outside the bound profiles is blocked ("not in this profile"), including `select_page`, `close_page`, and tool calls with no page selected.
+- `new_page` opens the tab directly inside a bound profile (CDP `Target.createTarget` with that profile's context, in the background; when Chrome refuses that, the hub opens the tab with `window.open` from one of the profile's own tabs, which may flash briefly in that window), then navigates it to the requested URL. Pass the optional `profile` argument to choose among several bound profiles; if omitted, the first bound profile is used and the result says so. The result states the profile it opened in. If direct creation fails, it falls back to opening a tab normally, verifying where it landed, and closing and blocking it if it is in the wrong profile.
+- Config options: `defaultProfile` (name or list) applies to sessions that give no binding; `requireProfile: true` makes unbound sessions fail closed (default `false`: unbound sessions see everything, as before).
+- Dashboard: sessions show their profile, and a "Chrome Profiles" panel (`GET /api/profiles`) lists contexts, tabs and e-mails.
+
+Fail-closed: an unknown profile name, an anchor that matches no open tab (or several Chrome profiles), Chrome unreachable, or Node < 22 blocks every call of that session.
+
+Check it against your real Chrome with `npm run test:live` (skips when remote debugging is off).
+
+Limitations:
+- Tabs are matched to profiles by URL + title. If the same URL + title is open in two profiles, that tab is treated as belonging to no profile and is hidden/blocked.
+- An anchor needs at least one open tab of the profile showing it; if you close them all the profile cannot be resolved until one is open again.
+- Scoping controls the hub's tools, not Chrome itself; anyone with direct access to the debug port is unaffected.
+
 ## Security Model
 
 `chrome-mcp-hub` **never bypasses** Chrome's security controls — you still enable `chrome://inspect/#remote-debugging` and approve Chrome's prompt once, and disabling it in Chrome revokes access immediately.
